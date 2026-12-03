@@ -2,9 +2,11 @@
 import uuid
 from contextlib import asynccontextmanager
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.agent.core import Agent, ChatResult, build_agent
@@ -45,6 +47,11 @@ app = FastAPI(title="Sentinel", description="Safe, auditable access-governance a
 def _resp(r: ChatResult) -> ChatResponse:
     return ChatResponse(session_id=r.session_id, answer=r.answer, tools_used=r.tools_used,
                         pending_approval=r.pending_approval)
+
+
+@app.get("/", include_in_schema=False)
+def ui():
+    return FileResponse(Path(__file__).parent / "static" / "index.html")
 
 
 @app.get("/health")

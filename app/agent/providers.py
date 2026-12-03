@@ -6,6 +6,7 @@ Internal message format (provider-neutral, JSON-serialisable so it can live in t
   {"role":"tool","tool_call_id":str,"name":str,"content":str}
 """
 import itertools
+import json
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -115,7 +116,92 @@ class OllamaProvider:
         return LLMResponse(msg.get("content", ""), calls, data.get("prompt_eval_count", 0), data.get("eval_count", 0))
 
 
+class DemoLLM:
+    """Rule-based stand-in so the app runs end-to-end with no API key (LLM_PROVIDER=demo).
+    It only *plans tool calls* from keywords; all safety still comes from the real guardrails."""
+
+    # WHY a hardcoded map: the demo has no 'list all entitlements' tool (by design, see spec 5.7).
+    ENTS = {("finance", "read"): 1, ("finance", "write"): 2, ("finance", "admin"): 3, ("hr", "read"): 4,
+            ("hr", "admin"): 5, ("github", "read"): 6, ("github", "admin"): 7, ("aws", "console"): 8,
+            ("aws", "admin"): 9, ("salesforce", "read"): 10}
+
+    @staticmethod
+    def _results(messages):
+        last_user = max(i for i, m in enumerate(messages) if m["role"] == "user")
+        out = {}
+        for m in messages[last_user + 1:]:
+            if m["role"] == "tool":
+                body = m["content"]
+                try:
+                    out[m["name"]] = json.loads(body.split(chr(10), 1)[1].rsplit(chr(10), 1)[0])
+                except Exception:
+                    out[m["name"]] = {"raw": body}
+        return last_user, out
+
+    def _ent(self, q):
+        app = next((a for a in ("finance", "hr", "github", "aws", "salesforce") if a in q), None)
+        perm = "admin" if "admin" in q else ("console" if app == "aws" else ("write" if "write" in q else "read"))
+        return self.ENTS.get((app, perm)) if app else None
+
+    def complete(self, system, messages, tools) -> LLMResponse:
+        import re
+
+        idx, res = self._results(messages)
+        text = messages[idx]["content"]
+        q = text.lower()
+        said = lambda t: LLMResponse(text=t, prompt_tokens=120, completion_tokens=40)  # noqa: E731
+        call = lambda n, a: LLMResponse(  # noqa: E731
+            tool_calls=[ToolCall(f"demo_{next(FakeLLM._ids)}", n, a)], prompt_tokens=120, completion_tokens=20)
+        if any(w in q for w in ("polic", "how often", "review cycle", "leaver", "break-glass", "segregation")):
+            if "search_governance_docs" not in res:
+                return call("search_governance_docs", {"query": text})
+            hits = res["search_governance_docs"].get("results", [])
+            if not hits:
+                return said("I don't have that in the policy documents.")
+            return said(f"According to \"{hits[0]['title']}\": {hits[0]['content'][:260]}...")
+        caps = re.findall(r"(?<![A-Za-z])[A-Z][a-z]+(?![a-z])", text)
+        if caps and text.startswith(caps[0]) and len(caps) > 1:
+            caps = caps[1:]  # drop a sentence-initial verb such as "Revoke" / "Does"
+        name = " ".join(caps[:2]) or None
+        if not name:
+            return said("Tell me which user you mean (e.g. 'Priya Sharma'), or ask a policy question.")
+        if "lookup_user" not in res:
+            return call("lookup_user", {"name_or_email": name})
+        matches = res["lookup_user"].get("matches", [])
+        if not matches:
+            return said(f"I couldn't find a user called {name}.")
+        user = matches[0]
+        ent = self._ent(q)
+        if "revoke" in q and ent:
+            if "revoke_access" in res:
+                r = res["revoke_access"]
+                return said("The reviewer denied that action; nothing changed." if "raw" in r
+                            else f"Done: access revoked ({r}).")
+            reason = (text.split("because", 1)[1].strip() if "because" in q else "Requested via Sentinel demo")
+            return call("revoke_access", {"user_id": user["id"], "entitlement_id": ent, "reason": reason.ljust(10, ".")})
+        if any(w in q for w in ("request", "grant", "give", "can ")) and ent:
+            if "check_policy" not in res:
+                return call("check_policy", {"user_id": user["id"], "entitlement_id": ent})
+            pol = res["check_policy"]
+            if not pol.get("allowed"):
+                return said(f"Policy says no: {pol.get('reason')}")
+            if "request_access" in res:
+                return said(f"Done: {res['request_access']}" if "raw" not in res["request_access"]
+                            else "The request was denied; nothing changed.")
+            if "request" in q or "grant" in q or "give" in q:
+                return call("request_access", {"user_id": user["id"], "entitlement_id": ent,
+                                               "justification": "Requested via Sentinel demo"})
+            return said(f"Yes, policy allows it: {pol.get('reason')}")
+        if "list_entitlements" not in res:
+            return call("list_entitlements", {"user_id": user["id"]})
+        ents = res["list_entitlements"].get("entitlements", [])
+        listing = ", ".join(f"{e['app_name']} {e['permission']} ({e['sensitivity']})" for e in ents) or "none"
+        return said(f"{user['name']} ({user['department']}, {user['status']}) holds: {listing}.")
+
+
 def get_llm(settings) -> LLMProvider:
+    if settings.llm_provider == "demo":
+        return DemoLLM()
     if settings.llm_provider == "ollama":
         return OllamaProvider(settings.ollama_url, settings.ollama_model)
     return AnthropicProvider(settings.anthropic_api_key, settings.anthropic_model)

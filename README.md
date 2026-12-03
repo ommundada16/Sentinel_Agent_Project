@@ -44,6 +44,13 @@ uvicorn app.main:app --reload                          # docs at http://localhos
 ```
 No Docker? Set `DATABASE_URL=sqlite:///./sentinel.db` and run the same commands (dev fallback).
 
+**See it without an API key:** `LLM_PROVIDER=demo` uses a rule-based planner (real MCP tools, real guardrails),
+then open http://localhost:8000 for the chat + approval + audit UI.
+```bash
+DATABASE_URL=sqlite:///./demo.db LLM_PROVIDER=demo python -m app.data.seed
+DATABASE_URL=sqlite:///./demo.db LLM_PROVIDER=demo uvicorn app.main:app
+```
+
 Try it:
 ```bash
 curl -X POST localhost:8000/chat -H "content-type: application/json" \
