@@ -41,3 +41,14 @@ def test_schemas_reject_bad_args():
 
 def test_tool_definitions_match_allowlist():
     assert {d["name"] for d in llm_tool_definitions()} == set(ALLOWED_TOOLS) == set(tools.TOOL_FUNCS)
+
+
+def test_groq_message_conversion():
+    from app.agent.providers import GroqProvider
+
+    msgs = [{"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "lookup_user", "args": {"name_or_email": "x"}}]},
+            {"role": "tool", "tool_call_id": "c1", "name": "lookup_user", "content": "{}"}]
+    out = GroqProvider._convert("sys", msgs)
+    assert out[2]["tool_calls"][0]["function"]["arguments"] == '{"name_or_email": "x"}'
+    assert out[3] == {"role": "tool", "tool_call_id": "c1", "content": "{}"}

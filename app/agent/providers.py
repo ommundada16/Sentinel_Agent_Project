@@ -116,6 +116,49 @@ class OllamaProvider:
         return LLMResponse(msg.get("content", ""), calls, data.get("prompt_eval_count", 0), data.get("eval_count", 0))
 
 
+class GroqProvider:
+    """Groq's OpenAI-compatible chat API with tool calling (fast hosted open models)."""
+
+    URL = "https://api.groq.com/openai/v1/chat/completions"
+
+    def __init__(self, api_key: str, model: str):
+        self.api_key, self.model = api_key, model
+
+    @staticmethod
+    def _convert(system: str, messages: list[dict]) -> list[dict]:
+        out = [{"role": "system", "content": system}]
+        for m in messages:
+            if m["role"] == "assistant":
+                msg = {"role": "assistant", "content": m["content"] or None}
+                if m.get("tool_calls"):
+                    msg["tool_calls"] = [{"id": c["id"], "type": "function",
+                                          "function": {"name": c["name"], "arguments": json.dumps(c["args"])}}
+                                         for c in m["tool_calls"]]
+                out.append(msg)
+            elif m["role"] == "tool":
+                out.append({"role": "tool", "tool_call_id": m["tool_call_id"], "content": m["content"]})
+            else:
+                out.append({"role": "user", "content": m["content"]})
+        return out
+
+    def complete(self, system, messages, tools) -> LLMResponse:
+        import httpx
+
+        fn_tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                                      "parameters": t["input_schema"]}} for t in tools]
+        r = httpx.post(self.URL, timeout=60, headers={"Authorization": f"Bearer {self.api_key}"},
+                       json={"model": self.model, "messages": self._convert(system, messages),
+                             "tools": fn_tools, "tool_choice": "auto", "max_tokens": 1024})
+        r.raise_for_status()
+        data = r.json()
+        msg = data["choices"][0]["message"]
+        calls = [ToolCall(c["id"], c["function"]["name"], json.loads(c["function"]["arguments"] or "{}"))
+                 for c in msg.get("tool_calls") or []]
+        usage = data.get("usage", {})
+        return LLMResponse(msg.get("content") or "", calls, usage.get("prompt_tokens", 0),
+                           usage.get("completion_tokens", 0))
+
+
 class DemoLLM:
     """Rule-based stand-in so the app runs end-to-end with no API key (LLM_PROVIDER=demo).
     It only *plans tool calls* from keywords; all safety still comes from the real guardrails."""
@@ -200,6 +243,8 @@ class DemoLLM:
 
 
 def get_llm(settings) -> LLMProvider:
+    if settings.llm_provider == "groq":
+        return GroqProvider(settings.groq_api_key, settings.groq_model)
     if settings.llm_provider == "demo":
         return DemoLLM()
     if settings.llm_provider == "ollama":
