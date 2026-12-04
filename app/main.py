@@ -1,5 +1,5 @@
-"""FastAPI layer. Stateless: all session/approval state lives in the DB.
-Every endpoint except /, /health and /auth/login requires a logged-in user (authentication);
+"""FastAPI layer for the FreshCart grocery store. Stateless: all state lives in the DB.
+Every endpoint except /, /health, /auth/login and /products requires a logged-in user (authentication);
 role checks (authorization) happen in the dependencies and in the agent.
 """
 import uuid
@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app import auth
-from app.agent import authz
+from app.agent.audit import AuditLogger
 from app.agent.core import Agent, ChatResult, build_agent
 from app.auth import Principal, current_user, require_roles
 from app.data import db
@@ -30,8 +30,27 @@ class ChatRequest(BaseModel):
     message: str
 
 
-class ApprovalRequest(BaseModel):
+class ConfirmRequest(BaseModel):
     decision: Literal["approve", "deny"]
+
+
+class CartLine(BaseModel):
+    product_id: int = Field(gt=0)
+    qty: int = Field(ge=1, le=20)
+
+
+class OrderRequest(BaseModel):
+    items: list[CartLine] = Field(min_length=1, max_length=40)
+
+
+class NewRequest(BaseModel):
+    category: str = Field(max_length=30)
+    description: str = Field(min_length=5, max_length=500)
+    order_id: int | None = Field(default=None, gt=0)
+
+
+class ResolveBody(BaseModel):
+    resolution: str = Field(min_length=3, max_length=300)
 
 
 class ChatResponse(BaseModel):
@@ -39,6 +58,7 @@ class ChatResponse(BaseModel):
     answer: str
     tools_used: list[str]
     pending_approval: dict | None = None
+    flagged: str | None = None
 
 
 @lru_cache
@@ -52,17 +72,18 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Sentinel", description="Safe, auditable access-governance agent", lifespan=lifespan)
+app = FastAPI(title="FreshCart", description="Grocery store with a least-privilege AI assistant", lifespan=lifespan)
+customer_only = require_roles("customer")
+admin_only = require_roles("admin")
 
 
 def _resp(r: ChatResult) -> ChatResponse:
     return ChatResponse(session_id=r.session_id, answer=r.answer, tools_used=r.tools_used,
-                        pending_approval=r.pending_approval)
+                        pending_approval=r.pending_approval, flagged=r.flagged)
 
 
 def _me(p: Principal) -> dict:
-    return {"username": p.username, "display_name": p.display_name, "role": p.role,
-            "department": p.department, "can_approve": p.role in authz.APPROVER_ROLES}
+    return {"username": p.username, "display_name": p.display_name, "role": p.role}
 
 
 @app.get("/", include_in_schema=False)
@@ -89,6 +110,87 @@ def me(user: Principal = Depends(current_user)):
     return _me(user)
 
 
+# ---- storefront (public catalogue; orders and requests are the customer's own) --------------------
+@app.get("/products")
+def products(query: str = "", category: str = "", limit: int = 50):
+    with db.session_scope() as s:
+        items, more = repo.search_products(s, query, category, limit=min(limit, 50))
+    return {"products": items, "more_available": more}
+
+
+@app.post("/orders")
+def place_order(req: OrderRequest, user: Principal = Depends(customer_only)):
+    with db.session_scope() as s:
+        try:
+            order = repo.place_order(s, user.account_id, [i.model_dump() for i in req.items])
+        except repo.OrderError as e:
+            raise HTTPException(400, str(e)) from None
+    AuditLogger("", user.username).log(user.username, "order_placed", result=order)
+    return order
+
+
+@app.get("/orders")
+def my_orders(user: Principal = Depends(customer_only)):
+    with db.session_scope() as s:
+        return repo.list_orders(s, user.account_id, limit=20)
+
+
+@app.get("/requests")
+def my_requests(user: Principal = Depends(customer_only)):
+    with db.session_scope() as s:
+        return repo.list_my_requests(s, user.account_id, limit=30)
+
+
+@app.post("/requests")
+def new_request(req: NewRequest, user: Principal = Depends(customer_only)):
+    with db.session_scope() as s:
+        try:
+            out = repo.create_request(s, user.account_id, req.category, req.description, req.order_id)
+        except repo.OrderError as e:
+            raise HTTPException(400, str(e)) from None
+    AuditLogger("", user.username).log(user.username, "request_created", result=out)
+    return out
+
+
+# ---- admin: what needs resolving (minimal fields only; see repository.py) --------------------------
+@app.get("/admin/requests")
+def admin_requests(status: Literal["open", "all"] = "open", name: str = "", offset: int = 0,
+                   user: Principal = Depends(admin_only)):
+    with db.session_scope() as s:
+        if name:
+            items, more = repo.find_requests(s, name, limit=50)
+        else:
+            items, more = repo.list_open_requests(s, limit=50, offset=offset)
+        total = repo.count_open_requests(s)
+    return {"open_total": total, "requests": items, "more_available": more}
+
+
+@app.post("/admin/requests/{request_id}/resolve")
+def admin_resolve(request_id: int, body: ResolveBody, user: Principal = Depends(admin_only)):
+    with db.session_scope() as s:
+        done = repo.resolve_request(s, request_id, body.resolution, user.username)
+    if not done:
+        raise HTTPException(404, "Request not found or already resolved.")
+    AuditLogger("", user.username).log(user.username, "request_resolved", args={"request_id": request_id},
+                                       result=done, approval_status="approved")
+    return done
+
+
+@app.get("/admin/low-stock")
+def admin_low_stock(user: Principal = Depends(admin_only)):
+    with db.session_scope() as s:
+        return repo.low_stock(s)
+
+
+@app.get("/admin/alerts")
+def admin_alerts(limit: int = 50, user: Principal = Depends(admin_only)):
+    """Flagged (malicious) chat messages. Shows who, what category and the message itself."""
+    with db.session_scope() as s:
+        rows = repo.list_audit(s, limit=limit, action="malicious_blocked")
+    return [{"ts": r["ts"], "username": r["username"], "category": r["notes"],
+             "message": (r["args_json"] or {}).get("query", "")} for r in rows]
+
+
 # ---- chat (any logged-in user; what they may DO is decided by role inside the agent) -------------
 # WHY plain `def` (not async): the agent loop is blocking I/O; FastAPI runs it in a threadpool.
 @app.post("/chat", response_model=ChatResponse)
@@ -99,24 +201,21 @@ def chat(req: ChatRequest, agent: Agent = Depends(get_agent), user: Principal = 
         raise HTTPException(403, str(e)) from None
 
 
-# ---- approvals (approver/admin only) --------------------------------------------------------
-@app.get("/approvals")
-def pending_approvals(user: Principal = Depends(require_roles("approver", "admin"))):
+# ---- confirmations: an admin's own chat-initiated writes wait here for one click ------------------
+@app.get("/confirmations")
+def pending_confirmations(user: Principal = Depends(admin_only)):
     with db.session_scope() as s:
-        rows = repo.list_pending(s)
-    return [{"id": r["id"], "summary": r["summary"], "risk": r["risk"], "requested_by": r["requested_by"],
-             "created_at": r["created_at"],
-             "can_decide": r["target_user_id"] != user.employee_id}  # no approving your own access
-            for r in rows]
+        rows = repo.list_pending(s, requested_by=user.username)
+    return [{"id": r["id"], "summary": r["summary"], "created_at": r["created_at"]} for r in rows]
 
 
-@app.post("/approvals/{approval_id}", response_model=ChatResponse)
-def decide(approval_id: str, req: ApprovalRequest, agent: Agent = Depends(get_agent),
-           user: Principal = Depends(require_roles("approver", "admin"))):
+@app.post("/confirmations/{approval_id}", response_model=ChatResponse)
+def confirm(approval_id: str, req: ConfirmRequest, agent: Agent = Depends(get_agent),
+            user: Principal = Depends(admin_only)):
     try:
         return _resp(agent.resolve_approval(approval_id, req.decision, user))
     except LookupError:
-        raise HTTPException(404, "approval not found or already resolved") from None
+        raise HTTPException(404, "confirmation not found or already handled") from None
     except PermissionError as e:
         raise HTTPException(403, str(e)) from None
 
@@ -124,7 +223,7 @@ def decide(approval_id: str, req: ApprovalRequest, agent: Agent = Depends(get_ag
 # ---- audit ----------------------------------------------------------------------------------
 @app.get("/audit")
 def audit(session_id: str | None = None, limit: int = 100, user: Principal = Depends(current_user)):
-    # WHY scoped: employees see only their own activity; approvers/admins see everyone's.
-    scope = None if user.role in authz.APPROVER_ROLES else user.username
+    # WHY scoped: customers see only their own activity; admins see everyone's.
+    scope = None if user.role == "admin" else user.username
     with db.session_scope() as s:
         return repo.list_audit(s, session_id, limit, scope)

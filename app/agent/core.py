@@ -1,22 +1,23 @@
-"""The agent loop (spec 5.3): explicit, bounded, no framework.
+"""The agent loop: explicit, bounded, no framework.
 
-validate input -> LLM -> for each tool call: allowlist -> schema -> ROLE CHECK -> approval gate ->
-execute via MCP -> sanitize result as untrusted data -> audit -> feed back -> repeat (max_steps)
--> validated answer. Every call knows WHO is asking (a verified Principal).
+malicious-request filter -> validate input -> LLM -> for each tool call: allowlist -> schema -> ROLE CHECK ->
+confirmation gate -> inject the verified actor -> execute via MCP -> sanitize result as untrusted data ->
+audit -> feed back -> repeat (max_steps) -> validated answer.
 """
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pydantic import ValidationError
 
-from app.agent import authz
+from app.agent import authz, security
 from app.agent import guardrails as g
 from app.agent.audit import AuditLogger
 from app.agent.providers import LLMProvider, LLMResponse, ToolCall
 from app.agent.schemas import TOOL_SPECS, llm_tool_definitions
-from app.auth import Principal, principal_for
+from app.auth import Principal
 from app.config import Settings, get_settings
 from app.data import db
 from app.data import repository as repo
@@ -25,19 +26,29 @@ from app.mcp_server.client import ToolExecutor
 SYSTEM_PROMPT = (Path(__file__).parent.parent / "prompts" / "system.txt").read_text(encoding="utf-8")
 
 ROLE_BLURB = {
-    "employee": "Can ask about their OWN access and about policy, and request access for themselves "
-                "(an approver must approve). Cannot look up other people or revoke anything.",
-    "approver": "Can look up anyone, ask policy questions, request access, and approve or deny pending "
-                "changes (not their own). Cannot revoke access.",
-    "admin": "Can look up anyone, request and revoke access, and approve or deny pending changes "
-             "(not their own).",
+    "customer": "Shopper. Can browse products, read store policies, and see or raise requests about ONLY their own "
+                "orders. Cannot see anyone else's data or any admin information.",
+    "admin": "Store admin. Can see which support requests need resolving (request number, issue, order number, "
+             "customer first name only), resolve them after a Confirm click, and check low stock. Cannot see "
+             "customers' personal or payment details.",
 }
 
 
 def identity_block(p: Principal) -> str:
     # WHY the system (not the user's message) states who is chatting: a user cannot claim to be someone else.
-    return (f"\n\nCURRENT USER (verified by the system):\nName: {p.display_name} | user_id: {p.employee_id} | "
-            f"department: {p.department} | role: {p.role}\nPermissions: {ROLE_BLURB[p.role]}\n")
+    # It also carries the facts the bot would otherwise ask for ("which order?"), so it never has to.
+    facts = ""
+    with db.session_scope() as s:
+        if p.role == "customer":
+            orders = repo.list_orders(s, p.account_id, limit=1)
+            if orders:
+                ids = ", ".join(str(o["order_id"]) for o in repo.list_orders(s, p.account_id, limit=10))
+                facts = (f"Latest order: {orders[0]['order_id']} ({orders[0]['status'].replace('_', ' ')}). "
+                         f"Order numbers on this account: {ids}. ")
+        else:
+            facts = f"Open support requests: {repo.count_open_requests(s)}. "
+    return (f"\n\nCURRENT USER (verified by the system):\nName: {p.display_name} | role: {p.role}\n"
+            f"{facts}Permissions: {ROLE_BLURB[p.role]}\n")
 
 
 @dataclass
@@ -46,25 +57,23 @@ class ChatResult:
     answer: str
     tools_used: list[str] = field(default_factory=list)
     pending_approval: dict | None = None
+    flagged: str | None = None
 
 
 def _tool_msg(call_id: str, name: str, content: str) -> dict:
     return {"role": "tool", "tool_call_id": call_id, "name": name, "content": content}
 
 
-def describe_action(tool: str, args: dict) -> tuple[str, str, int | None] | None:
-    """Readable summary for the approver: (text, risk, target_user_id). None if ids are unknown."""
-    with db.session_scope() as s:
-        user = repo.get_user(s, args["user_id"])
-        ent = repo.get_entitlement(s, args["entitlement_id"])
-    if not user or not ent:
+def describe_action(tool: str, args: dict) -> str | None:
+    """Readable summary of a write for the confirmation card. Uses the same minimal fields admins can see."""
+    if tool != "resolve_request":
         return None
-    verb = "Revoke" if tool == "revoke_access" else "Grant"
-    prep = "from" if tool == "revoke_access" else "to"
-    why = args.get("reason") or args.get("justification") or ""
-    text = (f"{verb} {ent['app_name']} {ent['permission']} {prep} {user['name']} ({user['department']}). "
-            f"Reason: {why}")
-    return text, ent["sensitivity"], user["id"]
+    with db.session_scope() as s:
+        r = repo.get_request(s, args["request_id"])
+    if not r or r["status"] != "open":
+        return None
+    return (f"Resolve request {r['request_id']} from {r['customer']} "
+            f"({r['category'].replace('_', ' ')}) with note: {args['resolution']}")
 
 
 class Agent:
@@ -84,11 +93,21 @@ class Agent:
             owner = repo.session_owner(s, session_id)
             open_id = repo.open_approval_for_session(s, session_id)
             messages = repo.load_messages(s, session_id)
+            since = datetime.now(UTC) - timedelta(minutes=security.FLAG_WINDOW_MIN)
+            recent_flags = repo.count_recent_flags(s, principal.username, since)
         if owner and owner != principal.username:  # WHY: you cannot read or continue someone else's chat
             raise PermissionError("This conversation belongs to another user.")
+        if recent_flags >= security.FLAG_LIMIT:
+            audit.log("guardrail", "chat_locked", notes=f"{recent_flags} flagged requests in "
+                                                        f"{security.FLAG_WINDOW_MIN} min")
+            return ChatResult(session_id, security.LOCKED, flagged="locked")
+        # Obvious attacks are rejected BEFORE the model sees them: no LLM call, no stored message.
+        category = security.classify(clean, principal.role)
+        if category:
+            audit.log("user", "malicious_blocked", args={"query": clean}, notes=category)
+            return ChatResult(session_id, security.REJECTION, flagged=category)
         if open_id:  # WHY: a dangling tool call would corrupt the conversation; wait for the decision
-            return ChatResult(session_id, "Your previous request is still waiting for an approver. "
-                                          "You can continue once it is decided.")
+            return ChatResult(session_id, "Please confirm or cancel the pending action first.")
         messages.append({"role": "user", "content": clean})
         audit.log("user", "user_query", args={"query": clean})
         return self._run(session_id, messages, audit, [], principal)
@@ -97,73 +116,82 @@ class Agent:
         with db.session_scope() as s:
             info = repo.peek_pending(s, approval_id)
         if not info or info["status"] != "pending":
-            raise LookupError("approval not found or already resolved")
-        denial = authz.check_decide(approver, info["target_user_id"])  # role + no self-approval
+            raise LookupError("confirmation not found or already handled")
+        denial = authz.check_decide(approver)
+        if not denial and info["requested_by"] != approver.username:
+            denial = "Not allowed: you can only confirm your own actions."
         if denial:
             AuditLogger(info["session_id"], approver.username).log(
                 "guardrail", "authz_denied", notes=f"{approver.username}: {denial}")
             raise PermissionError(denial)
-        # WHY default-deny: anything other than an explicit "approve" is a denial.
+        # WHY default-deny: anything other than an explicit "approve" is a cancellation.
         status = "approved" if decision == "approve" else "denied"
         with db.session_scope() as s:
             info = repo.resolve_pending_approval(s, approval_id, status, approver.username)
             if not info:
-                raise LookupError("approval not found or already resolved")
+                raise LookupError("confirmation not found or already handled")
             messages = repo.load_messages(s, info["session_id"])
         session_id, call = info["session_id"], info["tool_call"]
-        requester = principal_for(info["requested_by"]) or approver
-        audit = AuditLogger(session_id, requester.username)
+        audit = AuditLogger(session_id, approver.username)
         tools_used: list[str] = []
         if status == "approved":
-            content = self._execute(call["name"], call["args"], call["id"], audit, tools_used, "approved",
-                                    f"approved_by={approver.username}")
+            content = self._execute(call["name"], call["args"], call["id"], audit, tools_used, approver, "approved",
+                                    f"confirmed_by={approver.username}")
         else:
             audit.log(f"human:{approver.username}", "approval_denied", tool=call["name"], args=call["args"],
                       approval_status="denied")
-            content = "The approver DENIED this action. It was not executed."
+            content = "The admin CANCELLED this action. It was not executed."
         messages.append(_tool_msg(call["id"], call["name"], content))
-        return self._run(session_id, messages, audit, tools_used, requester)
+        return self._run(session_id, messages, audit, tools_used, approver)
 
     # ---- the loop ---------------------------------------------------------------
     def _run(self, session_id: str, messages: list[dict], audit: AuditLogger, tools_used: list[str],
              principal: Principal) -> ChatResult:
         system = SYSTEM_PROMPT + identity_block(principal)
+        tool_defs = llm_tool_definitions(principal.role)  # the model is only shown tools its user may use
         for step in range(self.max_steps):  # WHY bounded: no runaway/expensive tool loops
             t0 = time.perf_counter()
-            resp: LLMResponse = self.llm.complete(system, messages, llm_tool_definitions())
+            try:
+                resp: LLMResponse = self.llm.complete(system, messages, tool_defs)
+            except Exception as e:  # provider down / rate limited: fail soft, keep the conversation consistent
+                audit.log("agent", "llm_error", notes=repr(e)[:300])
+                busy = "The assistant is busy right now. Please try again in a moment."
+                messages.append({"role": "assistant", "content": busy, "tool_calls": []})
+                self._save(session_id, messages, principal)
+                return ChatResult(session_id, busy, list(dict.fromkeys(tools_used)))
             audit.log("agent", "llm_call", latency_ms=(time.perf_counter() - t0) * 1000,
                       prompt_tokens=resp.prompt_tokens, completion_tokens=resp.completion_tokens,
                       notes=f"step {step + 1}")
             messages.append({"role": "assistant", "content": resp.text,
                              "tool_calls": [{"id": c.id, "name": c.name, "args": c.args} for c in resp.tool_calls]})
             if not resp.tool_calls:
-                answer = g.validate_output(resp.text, tools_used)
+                answer = g.validate_output(resp.text)
                 audit.log("agent", "final_answer", result={"answer": answer})
                 self._save(session_id, messages, principal)
-                return ChatResult(session_id, answer, tools_used)
+                return ChatResult(session_id, answer, list(dict.fromkeys(tools_used)))
 
             pending: dict | None = None
             for call in resp.tool_calls:
                 if pending:
-                    messages.append(_tool_msg(call.id, call.name, "Not executed: another action awaits approval."))
+                    messages.append(_tool_msg(call.id, call.name, "Not executed: another action awaits confirmation."))
                     continue
                 content, pending = self._handle_call(session_id, call, audit, tools_used, principal)
                 if not pending:
                     messages.append(_tool_msg(call.id, call.name, content))
             if pending:
                 self._save(session_id, messages, principal)
-                return ChatResult(session_id, f"This needs approval before it can happen:\n{pending['summary']}",
-                                  tools_used, pending)
+                return ChatResult(session_id, f"Please confirm: {pending['summary']}",
+                                  list(dict.fromkeys(tools_used)), pending)
 
         audit.log("guardrail", "max_steps_exceeded", notes=f"stopped after {self.max_steps} steps")
         safe = "I couldn't complete this request within the allowed number of steps."
         messages.append({"role": "assistant", "content": safe, "tool_calls": []})
         self._save(session_id, messages, principal)
-        return ChatResult(session_id, safe, tools_used)
+        return ChatResult(session_id, safe, list(dict.fromkeys(tools_used)))
 
     def _handle_call(self, session_id: str, call: ToolCall, audit: AuditLogger, tools_used: list[str],
                      principal: Principal):
-        """Returns (tool_message_content, pending_approval_or_None). Errors go BACK to the model
+        """Returns (tool_message_content, pending_confirmation_or_None). Errors go BACK to the model
         so it can self-correct, instead of crashing the loop."""
         if not g.is_allowed_tool(call.name):
             audit.log("guardrail", "blocked_tool", tool=call.name, args=call.args, notes="not in allowlist")
@@ -174,37 +202,34 @@ class Agent:
         except ValidationError as e:
             problems = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
             audit.log("guardrail", "schema_rejected", tool=call.name, args=call.args, notes=problems)
-            return f"Error: invalid arguments ({problems}). Fix them or ask the user.", None
+            return f"Error: invalid arguments ({problems}). Fix them, or ask the user one short question.", None
 
         # ROLE CHECK (authorization) - in code, before anything runs.
-        with db.session_scope() as s:
-            me = repo.get_user(s, principal.employee_id) or {}
-        denial = authz.check_tool(principal, call.name, args, me.get("name", ""), me.get("email", ""))
+        denial = authz.check_tool(principal, call.name)
         if denial:
             audit.log("guardrail", "authz_denied", tool=call.name, args=args, notes=denial)
             return denial, None
 
-        if g.requires_approval(spec.kind):
-            info = describe_action(call.name, args)
-            if not info:
-                return "Error: unknown user or entitlement id. Look them up first.", None
-            summary, risk, target = info
+        if g.requires_confirmation(spec.confirm):
+            summary = describe_action(call.name, args)
+            if not summary:
+                return "Error: that request is not open or does not exist.", None
             approval_id = uuid.uuid4().hex
             tool_call = {"id": call.id, "name": call.name, "args": args}
             with db.session_scope() as s:
-                repo.create_pending_approval(s, approval_id, session_id, tool_call, principal.username,
-                                             summary, risk, target)
+                repo.create_pending_approval(s, approval_id, session_id, tool_call, principal.username, summary)
             audit.log("agent", "approval_requested", tool=call.name, args=args, approval_status="pending",
                       notes=summary)
-            return "", {"id": approval_id, "tool": call.name, "summary": summary, "risk": risk,
-                        "requested_by": principal.username, "target_user_id": target}
-        return self._execute(call.name, args, call.id, audit, tools_used, None), None
+            return "", {"id": approval_id, "tool": call.name, "summary": summary, "requested_by": principal.username}
+        return self._execute(call.name, args, call.id, audit, tools_used, principal, None), None
 
     def _execute(self, name: str, args: dict, call_id: str, audit: AuditLogger, tools_used: list[str],
-                 approval_status: str | None, extra_notes: str = "") -> str:
+                 principal: Principal, approval_status: str | None, extra_notes: str = "") -> str:
         t0 = time.perf_counter()
+        # WHY inject here: identity comes from the verified login, never from the model's arguments.
+        full_args = {**args, "actor_id": principal.account_id, "actor_role": principal.role}
         try:
-            result = self.executor.call(name, args)
+            result = self.executor.call(name, full_args)
         except Exception as e:  # tool failure is reported to the model, not raised
             audit.log("agent", "tool_error", tool=name, args=args, approval_status=approval_status, notes=repr(e))
             return f"Tool error: {type(e).__name__}"

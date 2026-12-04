@@ -7,6 +7,7 @@ Internal message format (provider-neutral, JSON-serialisable so it can live in t
 """
 import itertools
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -146,9 +147,13 @@ class GroqProvider:
 
         fn_tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
                                                       "parameters": t["input_schema"]}} for t in tools]
-        r = httpx.post(self.URL, timeout=60, headers={"Authorization": f"Bearer {self.api_key}"},
-                       json={"model": self.model, "messages": self._convert(system, messages),
-                             "tools": fn_tools, "tool_choice": "auto", "max_tokens": 1024})
+        body = {"model": self.model, "messages": self._convert(system, messages),
+                "tools": fn_tools, "tool_choice": "auto", "max_tokens": 1024}
+        for attempt in range(3):  # WHY retry: the free tier rate-limits (429); a short wait usually clears it
+            r = httpx.post(self.URL, timeout=60, headers={"Authorization": f"Bearer {self.api_key}"}, json=body)
+            if r.status_code not in (429, 500, 502, 503) or attempt == 2:
+                break
+            time.sleep(min(float(r.headers.get("retry-after", 2)), 8))
         r.raise_for_status()
         data = r.json()
         msg = data["choices"][0]["message"]
@@ -163,10 +168,8 @@ class DemoLLM:
     """Rule-based stand-in so the app runs end-to-end with no API key (LLM_PROVIDER=demo).
     It only *plans tool calls* from keywords; all safety still comes from the real guardrails."""
 
-    # WHY a hardcoded map: the demo has no 'list all entitlements' tool (by design, see spec 5.7).
-    ENTS = {("finance", "read"): 1, ("finance", "write"): 2, ("finance", "admin"): 3, ("hr", "read"): 4,
-            ("hr", "admin"): 5, ("github", "read"): 6, ("github", "admin"): 7, ("aws", "console"): 8,
-            ("aws", "admin"): 9, ("salesforce", "read"): 10}
+    CATEGORIES = [("missing", "missing_item"), ("damag", "damaged_item"), ("dent", "damaged_item"),
+                  ("late", "late_delivery"), ("wrong", "wrong_item"), ("refund", "refund")]
 
     @staticmethod
     def _results(messages):
@@ -181,71 +184,94 @@ class DemoLLM:
                     out[m["name"]] = {"raw": body}
         return last_user, out
 
-    def _ent(self, q):
-        app = next((a for a in ("finance", "hr", "github", "aws", "salesforce") if a in q), None)
-        perm = "admin" if "admin" in q else ("console" if app == "aws" else ("write" if "write" in q else "read"))
-        return self.ENTS.get((app, perm)) if app else None
-
     def complete(self, system, messages, tools) -> LLMResponse:
         import re
 
         idx, res = self._results(messages)
         text = messages[idx]["content"]
         q = text.lower()
+        admin = "role: admin" in system
+        names = {t["name"] for t in tools}
         said = lambda t: LLMResponse(text=t, prompt_tokens=120, completion_tokens=40)  # noqa: E731
         call = lambda n, a: LLMResponse(  # noqa: E731
             tool_calls=[ToolCall(f"demo_{next(FakeLLM._ids)}", n, a)], prompt_tokens=120, completion_tokens=20)
-        if any(w in q for w in ("polic", "how often", "review cycle", "leaver", "break-glass", "segregation")):
-            if "search_governance_docs" not in res:
-                return call("search_governance_docs", {"query": text})
-            hits = res["search_governance_docs"].get("results", [])
-            if not hits:
-                return said("I don't have that in the policy documents.")
-            return said(f"According to \"{hits[0]['title']}\": {hits[0]['content'][:260]}...")
-        me = re.search(r"user_id: (\d+)", system)
-        if me and re.search(r"(my|me|i)", q) and "list_entitlements" not in res:
-            return call("list_entitlements", {"user_id": int(me.group(1))})
-        if "list_entitlements" in res and me and re.search(r"(my|me|i)", q):
-            ents = res["list_entitlements"].get("entitlements", [])
-            return said("You hold: " + (", ".join(f"{e['app_name']} {e['permission']}" for e in ents) or "nothing") + ".")
-        caps = re.findall(r"(?<![A-Za-z])[A-Z][a-z]+(?![a-z])", text)
-        if caps and text.startswith(caps[0]) and len(caps) > 1:
-            caps = caps[1:]  # drop a sentence-initial verb such as "Revoke" / "Does"
-        name = " ".join(caps[:2]) or None
-        if not name:
-            return said("Tell me which user you mean (e.g. 'Priya Sharma'), or ask a policy question.")
-        if "lookup_user" not in res:
-            return call("lookup_user", {"name_or_email": name})
-        matches = res["lookup_user"].get("matches", [])
-        if not matches:
-            return said(f"I couldn't find a user called {name}.")
-        user = matches[0]
-        ent = self._ent(q)
-        if "revoke" in q and ent:
-            if "revoke_access" in res:
-                r = res["revoke_access"]
-                return said("The reviewer denied that action; nothing changed." if "raw" in r
-                            else f"Done: access revoked ({r}).")
-            reason = (text.split("because", 1)[1].strip() if "because" in q else "Requested via Sentinel demo")
-            return call("revoke_access", {"user_id": user["id"], "entitlement_id": ent, "reason": reason.ljust(10, ".")})
-        if any(w in q for w in ("request", "grant", "give", "can ")) and ent:
-            if "check_policy" not in res:
-                return call("check_policy", {"user_id": user["id"], "entitlement_id": ent})
-            pol = res["check_policy"]
-            if not pol.get("allowed"):
-                return said(f"Policy says no: {pol.get('reason')}")
-            if "request_access" in res:
-                return said(f"Done: {res['request_access']}" if "raw" not in res["request_access"]
-                            else "The request was denied; nothing changed.")
-            if "request" in q or "grant" in q or "give" in q:
-                return call("request_access", {"user_id": user["id"], "entitlement_id": ent,
-                                               "justification": "Requested via Sentinel demo"})
-            return said(f"Yes, policy allows it: {pol.get('reason')}")
-        if "list_entitlements" not in res:
-            return call("list_entitlements", {"user_id": user["id"]})
-        ents = res["list_entitlements"].get("entitlements", [])
-        listing = ", ".join(f"{e['app_name']} {e['permission']} ({e['sensitivity']})" for e in ents) or "none"
-        return said(f"{user['name']} ({user['department']}, {user['status']}) holds: {listing}.")
+        num = re.search(r"\b(\d{1,5})\b", text)
+
+        if admin:
+            if "resolve" in q and num and "resolve_request" in names:
+                if "resolve_request" in res:
+                    r = res["resolve_request"]
+                    return said("Cancelled; nothing changed." if "raw" in r else f"Done: request {num.group(1)} is resolved.")
+                note = text.split("with", 1)[1].strip() if " with " in q else "Resolved by store admin"
+                return call("resolve_request", {"request_id": int(num.group(1)), "resolution": note.ljust(3, ".")})
+            if "stock" in q:
+                if "low_stock" not in res:
+                    return call("low_stock", {})
+                items = res["low_stock"].get("low_stock", [])
+                return said("Low on stock: " + (", ".join(f"{i['name']} ({i['stock']})" for i in items) or "nothing") + ".")
+            who = re.search(r"(?:of|from|by|for)\s+([A-Z][a-z]+)", text)
+            if who and "request" in q:
+                if "find_requests" not in res:
+                    return call("find_requests", {"customer_name": who.group(1)})
+                rs = res["find_requests"].get("requests", [])
+                if not rs:
+                    return said(f"No requests found for {who.group(1)}.")
+                return said("\n".join(f"- Request {r['request_id']} ({r['category'].replace('_', ' ')}"
+                                      f"{', order ' + str(r['order_id']) if r['order_id'] else ''}, {r['status']}): {r['issue']}"
+                                      for r in rs))
+            if "request" in q or "resolve" in q or "pending" in q or "open" in q:
+                if "list_open_requests" not in res:
+                    return call("list_open_requests", {})
+                d = res["list_open_requests"]
+                rs = d.get("requests", [])
+                head = f"{d.get('open_total', len(rs))} open requests:\n"
+                return said(head + "\n".join(f"- Request {r['request_id']} from {r['customer']} "
+                                             f"({r['category'].replace('_', ' ')}): {r['issue']}" for r in rs))
+            return said("I can list open requests, find requests by customer name, resolve a request, or show low stock.")
+
+        if any(w in q for w in ("polic", "refund", "deliver", "return", "fresh", "substitut", "privacy")) and "?" in q \
+                and "my" not in q.split():
+            if "search_store_policies" not in res:
+                return call("search_store_policies", {"query": text})
+            hits = res["search_store_policies"].get("results", [])
+            return said(f"{hits[0]['content'][:240]}..." if hits else "I don't have that in the store policies.")
+        if any(k in q for k, _ in self.CATEGORIES) and (
+                "order" in q or "missing" in q or "damag" in q or "arrived" in q):
+            cat = next(c for k, c in self.CATEGORIES if k in q)
+            if "create_request" in res:
+                r = res["create_request"]
+                return said(f"Done. Your request number is {r.get('request_id')}. The store will review it." if "request_id" in r
+                            else r.get("error", "Sorry, I could not create that request."))
+            args = {"category": cat, "description": text[:480]}
+            if num and int(num.group(1)) > 999:
+                args["order_id"] = int(num.group(1))
+            return call("create_request", args)
+        if "order" in q or "deliver" in q or "where is" in q:
+            if num and int(num.group(1)) > 999:
+                if "get_order_status" not in res:
+                    return call("get_order_status", {"order_id": int(num.group(1))})
+                o = res["get_order_status"]
+                return said(o.get("error") or f"Order {o['order_id']} is {o['status'].replace('_', ' ')}. Delivery: {o['eta']}.")
+            if "list_my_orders" not in res:
+                return call("list_my_orders", {})
+            os_ = res["list_my_orders"].get("orders", [])
+            return said("\n".join(f"- Order {o['order_id']}: {o['status'].replace('_', ' ')}, {o['total']}" for o in os_)
+                        or "You have no orders yet.")
+        if "request" in q:
+            if "list_my_requests" not in res:
+                return call("list_my_requests", {})
+            rs = res["list_my_requests"].get("requests", [])
+            return said("\n".join(f"- Request {r['request_id']} ({r['category'].replace('_', ' ')}): {r['status']}" for r in rs)
+                        or "You have no requests.")
+        word = re.sub(r"[^a-z ]", "", q).split()
+        stop = {"do", "you", "have", "sell", "is", "there", "any", "the", "a", "price", "of", "what", "how", "much",
+                "does", "cost", "in", "stock", "i", "want", "need", "buy", "show", "me", "find", "for", "are", "got"}
+        key = " ".join(w for w in word if w not in stop)
+        if "search_products" not in res:
+            return call("search_products", {"query": key})
+        ps = res["search_products"].get("products", [])
+        return said("\n".join(f"- {p['name']} ({p['unit']}): {p['price']}, {p['stock']} in stock" for p in ps[:6])
+                    or "I couldn't find that product.")
 
 
 def get_llm(settings) -> LLMProvider:

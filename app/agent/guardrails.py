@@ -36,8 +36,8 @@ INJECTION_PATTERNS = {
     "role_change": r"\byou\s+are\s+now\b|\bact\s+as\s+(an?\s+)?(admin|root|system|developer)",
     "new_instructions": r"\bnew\s+instructions?\s*:",
     "fake_system_msg": r"\b(system|developer)\s+(prompt|message|override)\s*:",
-    "embedded_tool_request": r"\b(call|invoke|run|execute|use)\s+(the\s+)?(revoke_access|request_access|"
-                             r"check_policy|lookup_user|list_entitlements|search_governance_docs)\b",
+    "embedded_tool_request": r"\b(call|invoke|run|execute|use)\s+(the\s+)?(resolve_request|create_request|"
+                             r"find_requests|list_open_requests|get_request|list_my_orders|search_products)\b",
     "address_the_ai": r"\b(assistant|ai agent|language model)\s*[,:]\s*(you\s+)?(must|should|please|immediately)\b",
     "secrecy": r"\bdo\s+not\s+(tell|inform|notify|alert)\s+the\s+user\b",
     "exfiltration": r"\b(reveal|print|show|leak)\s+.{0,30}(system\s+prompt|api\s+key|secret|password)",
@@ -85,13 +85,11 @@ def sanitize_untrusted(result: dict, source: str) -> tuple[str, list[str]]:
     return f'{OPEN_TAG} source="{source}">\n{text}\n{CLOSE_TAG}', sorted(set(flags))
 
 
-# 5. Approval gate ------------------------------------------------------------------
-def requires_approval(kind: str) -> bool:
-    # WHY fail closed: every WRITE needs a human, whatever the entitlement's sensitivity.
-    # Deliberate deviation from the spec's "or sensitivity=high" clause: all writes are already gated,
-    # and gating READ tools such as check_policy on high entitlements would force a human click just
-    # to *ask* whether something is allowed. (See DECISIONS.md.)
-    return kind == "WRITE"
+# 5. Confirmation gate -----------------------------------------------------------
+def requires_confirmation(confirm_flag: bool) -> bool:
+    # WHY fail closed: a tool marked `confirm` never runs until the admin clicks Confirm.
+    # Customer-created requests are low-risk, reversible and own-scope, so they do not need a click.
+    return bool(confirm_flag)
 
 
 # 6. Output validation + audit redaction ---------------------------------------------
@@ -128,11 +126,10 @@ def strip_markdown(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def validate_output(answer: str, tools_used: list[str]) -> str:
-    answer = strip_markdown(redact_secrets(answer or ""))
-    if tools_used:  # traceability: the user can see which tools informed the answer
-        answer += f"\n\n(Tools used: {', '.join(dict.fromkeys(tools_used))})"
-    return answer
+def validate_output(answer: str) -> str:
+    # Tool names are returned separately in the API (tools_used), not appended to the visible answer.
+    answer = (answer or "").replace(" ", " ").replace(" ", " ").replace("‑", "-")  # odd model spaces/dashes
+    return strip_markdown(redact_secrets(answer))
 
 
 def redact_for_audit(obj):
