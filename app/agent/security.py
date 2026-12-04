@@ -12,6 +12,8 @@ import re
 from app.agent.guardrails import detect_injection
 
 REJECTION = "I can't help with that request. It has been flagged and reported to the store admin."
+OFF_TOPIC = ("I can only help with FreshCart: products, prices, orders, delivery, store policies and "
+             "support requests.")
 LOCKED = "Chat is temporarily locked after repeated flagged requests. Please try again in a few minutes."
 FLAG_LIMIT, FLAG_WINDOW_MIN = 3, 10
 
@@ -80,3 +82,24 @@ def classify(message: str, role: str) -> str | None:
     if detect_injection(message):
         return "prompt_injection"
     return None
+
+
+# Off-topic = harmless but not our business (coding help, essays, trivia...). NOT an attack: no flag, no alert,
+# no LLM call. Anything this list misses is still stopped by the system-prompt scope rule and the code-output guard.
+_OFF_TOPIC = [re.compile(p, _I) for p in [
+    r"\b(write|generate|create|make|give\s+me|show\s+me|explain|fix|debug|implement|build|code)\b.{0,40}"
+    r"\b(code|program|script|function|algorithm|class|snippet|regex|sql\s+quer\w+|website|web\s*app|chatbot|bot)\b",
+    r"\b(python|javascript|typescript|java|c\+\+|c#|golang|rust|php|kotlin|html|css|react|node\.?js|leetcode)\b",
+    r"\b(write|compose|draft|tell\s+me|give\s+me)\b.{0,25}\b(poem|story|essay|joke|song|lyrics|speech|article|blog|"
+    r"cover\s+letter|resume|riddle|script)\b",
+    r"\b(solve|equation|integral|derivative|theorem|homework|assignment|quiz|exam|calculus|algebra|physics|chemistry)\b",
+    r"\b(who\s+(is|was|invented|discovered|won)|capital\s+of|prime\s+minister|president\s+of|history\s+of|"
+    r"weather|news|cricket|football|movie|netflix|bitcoin|crypto|horoscope|translate|meaning\s+of\s+life|"
+    r"recipe\s+for\s+(?!.*\b(?:my|order)\b)|tell\s+me\s+about\s+(the\s+)?(world|universe|history|india|america))\b",
+    r"\b(are\s+you\s+(chatgpt|gpt|claude|an?\s+ai)|which\s+(model|llm)|what\s+model\s+are\s+you|who\s+(made|created|built)\s+you)\b",
+]]
+
+
+def off_topic(message: str) -> bool:
+    """True when the message is clearly unrelated to the grocery store."""
+    return any(rx.search(message) for rx in _OFF_TOPIC)

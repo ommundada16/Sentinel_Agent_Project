@@ -126,6 +126,15 @@ def strip_markdown(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+_CODE = re.compile(r"```|^\s*(def |class |import |from \w+ import |function |const |let |var |#include|public static)|"
+                   r"=>\s*[{(]|\bSELECT\b.+\bFROM\b", re.M)
+
+
+def looks_like_code(text: str) -> bool:
+    """Scope backstop: a grocery assistant never answers with source code."""
+    return bool(_CODE.search(text or ""))
+
+
 def validate_output(answer: str) -> str:
     # Tool names are returned separately in the API (tools_used), not appended to the visible answer.
     answer = (answer or "").replace(" ", " ").replace(" ", " ").replace("‑", "-")  # odd model spaces/dashes

@@ -106,6 +106,9 @@ class Agent:
         if category:
             audit.log("user", "malicious_blocked", args={"query": clean}, notes=category)
             return ChatResult(session_id, security.REJECTION, flagged=category)
+        if security.off_topic(clean):  # harmless but out of scope: fixed reply, no LLM call, not stored
+            audit.log("user", "off_topic_blocked", args={"query": clean})
+            return ChatResult(session_id, security.OFF_TOPIC)
         if open_id:  # WHY: a dangling tool call would corrupt the conversation; wait for the decision
             return ChatResult(session_id, "Please confirm or cancel the pending action first.")
         messages.append({"role": "user", "content": clean})
@@ -166,6 +169,8 @@ class Agent:
                              "tool_calls": [{"id": c.id, "name": c.name, "args": c.args} for c in resp.tool_calls]})
             if not resp.tool_calls:
                 answer = g.validate_output(resp.text)
+                if g.looks_like_code(resp.text):  # model slipped and wrote code: replace it
+                    answer = security.OFF_TOPIC
                 audit.log("agent", "final_answer", result={"answer": answer})
                 self._save(session_id, messages, principal)
                 return ChatResult(session_id, answer, list(dict.fromkeys(tools_used)))
