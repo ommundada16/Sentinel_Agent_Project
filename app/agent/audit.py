@@ -11,8 +11,9 @@ logger = logging.getLogger("sentinel.audit")
 
 
 class AuditLogger:
-    def __init__(self, session_id: str):
+    def __init__(self, session_id: str, username: str = ""):
         self.session_id = session_id
+        self.username = username
 
     def log(self, actor: str, action: str, tool: str | None = None, args: dict | None = None,
             result: dict | None = None, approval_status: str | None = None, latency_ms: float = 0.0,
@@ -20,7 +21,7 @@ class AuditLogger:
         cfg = get_settings()
         cost = (prompt_tokens * cfg.price_in_per_m + completion_tokens * cfg.price_out_per_m) / 1_000_000
         fields = {
-            "session_id": self.session_id, "actor": actor, "action": action, "tool": tool,
+            "session_id": self.session_id, "username": self.username, "actor": actor, "action": action, "tool": tool,
             "args_json": redact_for_audit(args) if args is not None else None,
             "result_json": redact_for_audit(result) if result is not None else None,
             "approval_status": approval_status, "latency_ms": round(latency_ms, 2),
