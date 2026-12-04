@@ -5,42 +5,106 @@
 :root{--bg:#f6f7f9;--card:#fff;--fg:#1b1f24;--mut:#6b7280;--acc:#2563eb;--ok:#15803d;--bad:#b91c1c;--warn:#b45309;--bd:#e5e7eb}
 @media(prefers-color-scheme:dark){:root{--bg:#0f1317;--card:#171c22;--fg:#e6e9ee;--mut:#8b95a3;--bd:#262d36;--acc:#60a5fa}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
-header{padding:16px 20px;border-bottom:1px solid var(--bd);background:var(--card)}h1{margin:0;font-size:18px}header span{color:var(--mut);font-size:13px}
-main{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px;max-width:1200px;margin:auto}
-@media(max-width:800px){main{grid-template-columns:1fr}}
-section{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px}h2{margin:0 0 10px;font-size:14px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
-#log{height:360px;overflow:auto;display:flex;flex-direction:column;gap:8px}
-.m{padding:8px 11px;border-radius:8px;max-width:92%;white-space:pre-wrap}.u{align-self:flex-end;background:var(--acc);color:#fff}.a{background:var(--bg);border:1px solid var(--bd)}
-form{display:flex;gap:8px;margin-top:10px}input{flex:1;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
-button{padding:9px 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:inherit;cursor:pointer}button.ok{background:var(--ok)}button.no{background:var(--bad)}
+header{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--bd);background:var(--card)}
+h1{margin:0;font-size:18px}.sub{color:var(--mut);font-size:13px;flex:1}
+.who{font-size:13px;padding:4px 10px;border:1px solid var(--bd);border-radius:99px}.who b{font-weight:600}
+main{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;padding:16px;max-width:1250px;margin:auto}
+@media(max-width:850px){main{grid-template-columns:1fr}}
+section{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px}
+h2{margin:0 0 10px;font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+#log{height:400px;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.m{padding:9px 12px;border-radius:10px;max-width:92%;white-space:pre-wrap;overflow-wrap:anywhere}
+.u{align-self:flex-end;background:var(--acc);color:#fff}.a{background:var(--bg);border:1px solid var(--bd)}
+.meta{font-size:11px;color:var(--mut);margin-top:4px}
+.note{align-self:center;font-size:12px;color:var(--mut)}
+.pend{border:1px solid var(--warn);background:var(--bg)}
+form{display:flex;gap:8px;margin-top:10px}
+input{flex:1;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+button{padding:8px 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:inherit;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}button.ok{background:var(--ok)}button.no{background:var(--bad)}
+button.ghost{background:transparent;color:var(--fg);border:1px solid var(--bd)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.chips button{background:var(--bg);color:var(--fg);border:1px solid var(--bd);font-size:12px;padding:5px 9px}
-.approval{border:2px solid var(--warn);border-radius:8px;padding:10px;margin-top:8px}.approval code{display:block;margin:6px 0;font-size:12px;word-break:break-all}
+.ap{border:1px solid var(--bd);border-radius:8px;padding:10px;margin-bottom:8px}.ap.high{border-color:var(--bad)}
+.ap .row{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.tag{padding:1px 8px;border-radius:99px;font-size:11px;border:1px solid var(--bd)}
+.tag.high{color:var(--bad);border-color:var(--bad)}.tag.medium{color:var(--warn);border-color:var(--warn)}.tag.low{color:var(--ok)}
+.pending{color:var(--warn)}.approved{color:var(--ok)}.denied{color:var(--bad)}
 table{width:100%;border-collapse:collapse;font-size:12px}td,th{padding:4px 6px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top}
-.tag{padding:1px 6px;border-radius:99px;font-size:11px;border:1px solid var(--bd)}.pending{color:var(--warn)}.approved{color:var(--ok)}.denied{color:var(--bad)}
-#audit{max-height:520px;overflow:auto}
+#audit{max-height:330px;overflow:auto}.stack{display:flex;flex-direction:column;gap:16px}
+#login{max-width:380px;margin:60px auto;padding:20px;background:var(--card);border:1px solid var(--bd);border-radius:12px}
+#login form{flex-direction:column}#err{color:var(--bad);font-size:13px;min-height:18px}
+.acct{display:flex;flex-direction:column;gap:6px;margin-top:12px}.acct button{text-align:left}
+.hide{display:none!important}
 </style></head><body>
-<header><h1>Sentinel</h1><span>Safe, auditable access-governance agent: writes need human approval</span></header>
+<div id="login">
+  <h1>Sentinel</h1><p class="sub">Sign in to continue</p>
+  <form id="lf"><input id="lu" placeholder="Username" autocomplete="username"><input id="lp" type="password" placeholder="Password" autocomplete="current-password">
+  <div id="err"></div><button>Sign in</button></form>
+  <div class="acct"><span class="sub">Demo accounts (password: demo1234)</span>
+    <button class="ghost" data-u="meera">meera: employee (Finance)</button>
+    <button class="ghost" data-u="priya">priya: employee (Finance)</button>
+    <button class="ghost" data-u="dev">dev: approver (Security)</button>
+    <button class="ghost" data-u="vikram">vikram: admin (IT)</button></div>
+</div>
+<div id="app" class="hide">
+<header><h1>Sentinel</h1><span class="sub">Safe, auditable access-governance agent</span>
+  <span class="who" id="who"></span><button class="ghost" id="out">Sign out</button></header>
 <main>
-<section><h2>Chat</h2><div id="log"></div><div id="ap"></div>
-<form id="f"><input id="q" placeholder="Ask about users, access or policy..." autocomplete="off"><button>Send</button></form>
+<section><h2>Chat</h2><div id="log"></div>
+<form id="f"><input id="q" placeholder="Ask about access or policy..." autocomplete="off"><button>Send</button></form>
 <div class="chips" id="chips"></div></section>
+<div class="stack">
+<section id="apSec" class="hide"><h2>Approvals waiting</h2><div id="aps"></div></section>
 <section><h2>Audit log</h2><div id="audit"></div></section>
-</main>
+</div></main></div>
 <script>
-const sid=crypto.randomUUID(),$=s=>document.querySelector(s);
-const ex=["Does Priya Sharma have admin access to the finance app?","Revoke Priya Sharma's finance admin because she moved to Sales","Can Arjun Mehta get finance admin?","Give Karan Joshi AWS console access","How often are admin entitlements reviewed policy?","What is the policy when someone is a leaver?"];
-$("#chips").innerHTML=ex.map(e=>`<button type="button">${e}</button>`).join("");
-$("#chips").onclick=e=>{if(e.target.tagName=="BUTTON"){$("#q").value=e.target.textContent;send(e.target.textContent)}};
-const add=(t,c)=>{const d=document.createElement("div");d.className="m "+c;d.textContent=t;$("#log").append(d);$("#log").scrollTop=1e9};
-async function api(u,b){const r=await fetch(u,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)});if(!r.ok)throw new Error(await r.text());return r.json()}
-function show(r){add(r.answer,"a");$("#ap").innerHTML="";
- if(r.pending_approval){const p=r.pending_approval;$("#ap").innerHTML=`<div class="approval"><b>Human approval required</b><code>${p.tool}(${JSON.stringify(p.args)})</code><button class="ok" id="y">Approve</button> <button class="no" id="n">Deny</button></div>`;
-  $("#y").onclick=()=>decide(p.id,"approve");$("#n").onclick=()=>decide(p.id,"deny")}
- audit()}
-async function decide(id,d){$("#ap").innerHTML="";try{show(await api("/approvals/"+id,{decision:d}))}catch(e){add(String(e),"a")}}
-async function send(m){if(!m.trim())return;add(m,"u");$("#q").value="";try{show(await api("/chat",{session_id:sid,message:m}))}catch(e){add(String(e),"a")}}
+const $=s=>document.querySelector(s);
+const esc=t=>String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let me=null,token=sessionStorage.getItem("tok"),sid=sessionStorage.getItem("sid")||crypto.randomUUID(),timer=null;
+sessionStorage.setItem("sid",sid);
+async function api(url,body,method){
+  const r=await fetch(url,{method:method||(body?"POST":"GET"),headers:{"content-type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:body?JSON.stringify(body):undefined});
+  if(r.status===401&&url!=="/auth/login"){logout();throw new Error("Please sign in again.")}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.detail||"Request failed");return d}
+document.querySelectorAll(".acct button").forEach(b=>b.onclick=()=>{$("#lu").value=b.dataset.u;$("#lp").value="demo1234";$("#lf").requestSubmit()});
+$("#lf").onsubmit=async e=>{e.preventDefault();$("#err").textContent="";
+  try{const d=await api("/auth/login",{username:$("#lu").value,password:$("#lp").value});
+    token=d.token;sessionStorage.setItem("tok",token);sid=crypto.randomUUID();sessionStorage.setItem("sid",sid);start(d.user)}
+  catch(x){$("#err").textContent=x.message}};
+function logout(){token=null;sessionStorage.removeItem("tok");clearInterval(timer);$("#app").classList.add("hide");$("#login").classList.remove("hide");$("#lp").value=""}
+$("#out").onclick=logout;
+const EX={employee:["What access do I have?","Can I get FinanceApp write access?","What is the review policy for admin access?"],
+ approver:["What access does Priya Sharma have?","Can Arjun Mehta get FinanceApp admin?","How often are admin entitlements reviewed?"],
+ admin:["What access does Priya Sharma have?","Revoke Priya Sharma's FinanceApp admin because she moved to Sales","Give Karan Joshi AWS console access"]};
+function start(u){me=u;$("#login").classList.add("hide");$("#app").classList.remove("hide");
+  $("#who").innerHTML=`<b>${esc(u.display_name)}</b> · ${esc(u.department)} · ${esc(u.role)}`;
+  $("#log").innerHTML="";note("Signed in as "+u.display_name+" ("+u.role+")");
+  $("#chips").innerHTML=EX[u.role].map(e=>`<button type="button">${esc(e)}</button>`).join("");
+  $("#apSec").classList.toggle("hide",!u.can_approve);refresh();clearInterval(timer);timer=setInterval(refresh,5000)}
+$("#chips").onclick=e=>{if(e.target.tagName==="BUTTON")send(e.target.textContent)};
+function bubble(text,cls){const d=document.createElement("div");d.className="m "+cls;
+  const m=/\n*\(Tools used: (.+?)\)\s*$/.exec(text);const body=m?text.slice(0,m.index):text;d.textContent=body;
+  if(m){const s=document.createElement("div");s.className="meta";s.textContent="Used: "+m[1];d.append(s)}
+  $("#log").append(d);$("#log").scrollTop=1e9;return d}
+function note(t){const d=document.createElement("div");d.className="note";d.textContent=t;$("#log").append(d)}
+async function send(m){if(!m.trim())return;bubble(m,"u");$("#q").value="";
+  try{const r=await api("/chat",{session_id:sid,message:m});const d=bubble(r.answer,"a");
+    if(r.pending_approval){d.classList.add("pend");const s=document.createElement("div");s.className="meta";
+      s.textContent=me.can_approve?"Waiting for approval. Review it in the Approvals panel.":"Sent to an approver. You will see the result here once it is decided.";d.append(s)}
+    refresh()}catch(e){note(e.message)}}
 $("#f").onsubmit=e=>{e.preventDefault();send($("#q").value)};
-async function audit(){const rows=await (await fetch("/audit?session_id="+sid+"&limit=60")).json();
- $("#audit").innerHTML="<table><tr><th>Action</th><th>Tool</th><th>Approval</th><th>ms</th><th>Notes</th></tr>"+rows.map(r=>`<tr><td>${r.action}</td><td>${r.tool||""}</td><td>${r.approval_status?`<span class="tag ${r.approval_status}">${r.approval_status}</span>`:""}</td><td>${r.latency_ms||""}</td><td>${r.notes||""}</td></tr>`).join("")+"</table>"}
-audit();
+async function refresh(){try{await Promise.all([audit(),me.can_approve?approvals():0])}catch(e){}}
+async function approvals(){const rows=await api("/approvals");
+  $("#aps").innerHTML=rows.length?rows.map(r=>`<div class="ap ${esc(r.risk)}"><div>${esc(r.summary)}</div>
+   <div class="row"><span class="tag ${esc(r.risk)}">${esc(r.risk)} risk</span><span class="sub">requested by ${esc(r.requested_by)}</span></div>
+   <div class="row"><button class="ok" data-id="${esc(r.id)}" data-d="approve" ${r.can_decide?"":"disabled"}>Approve</button>
+   <button class="no" data-id="${esc(r.id)}" data-d="deny" ${r.can_decide?"":"disabled"}>Deny</button>
+   ${r.can_decide?"":'<span class="sub">You cannot approve changes to your own access.</span>'}</div></div>`).join(""):'<span class="sub">Nothing waiting.</span>';
+  document.querySelectorAll("#aps button").forEach(b=>b.onclick=()=>decide(b.dataset.id,b.dataset.d))}
+async function decide(id,d){try{const r=await api("/approvals/"+id,{decision:d});note((d==="approve"?"Approved. ":"Denied. ")+r.answer.split("\n")[0]);await refresh()}catch(e){note(e.message)}}
+async function audit(){const rows=await api("/audit?limit=40");
+  $("#audit").innerHTML="<table><tr><th>Time</th><th>User</th><th>Action</th><th>Tool</th><th>Approval</th></tr>"+rows.map(r=>
+   `<tr><td>${esc(r.ts.slice(11,19))}</td><td>${esc(r.username)}</td><td>${esc(r.action)}</td><td>${esc(r.tool||"")}</td><td>${r.approval_status?`<span class="tag ${esc(r.approval_status)}">${esc(r.approval_status)}</span>`:""}</td></tr>`).join("")+"</table>"}
+(async()=>{if(token){try{start(await api("/auth/me"))}catch(e){}}})();
 </script></body></html>
