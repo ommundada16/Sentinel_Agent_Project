@@ -1,110 +1,138 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sentinel</title>
+<title>FreshCart</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--fg:#1b1f24;--mut:#6b7280;--acc:#2563eb;--ok:#15803d;--bad:#b91c1c;--warn:#b45309;--bd:#e5e7eb}
-@media(prefers-color-scheme:dark){:root{--bg:#0f1317;--card:#171c22;--fg:#e6e9ee;--mut:#8b95a3;--bd:#262d36;--acc:#60a5fa}}
+:root{--bg:#f4f7f4;--card:#fff;--fg:#1b241d;--mut:#667085;--acc:#15803d;--accfg:#fff;--bad:#b91c1c;--warn:#b45309;--bd:#e3e8e3}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1410;--card:#161d18;--fg:#e8efe9;--mut:#8d9a90;--bd:#243027;--acc:#22c55e;--accfg:#06210f}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
 header{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--bd);background:var(--card)}
-h1{margin:0;font-size:18px}.sub{color:var(--mut);font-size:13px;flex:1}
-.who{font-size:13px;padding:4px 10px;border:1px solid var(--bd);border-radius:99px}.who b{font-weight:600}
-main{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;padding:16px;max-width:1250px;margin:auto}
-@media(max-width:850px){main{grid-template-columns:1fr}}
-section{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px}
+h1{margin:0;font-size:20px;color:var(--acc)}.sub{color:var(--mut);font-size:13px}.grow{flex:1}
+.who{font-size:13px;padding:4px 10px;border:1px solid var(--bd);border-radius:99px}
+main{display:grid;grid-template-columns:1.5fr 1fr;gap:16px;padding:16px;max-width:1300px;margin:auto}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+section{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}
 h2{margin:0 0 10px;font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
-#log{height:400px;overflow:auto;display:flex;flex-direction:column;gap:8px}
-.m{padding:9px 12px;border-radius:10px;max-width:92%;white-space:pre-wrap;overflow-wrap:anywhere}
-.u{align-self:flex-end;background:var(--acc);color:#fff}.a{background:var(--bg);border:1px solid var(--bd)}
-.meta{font-size:11px;color:var(--mut);margin-top:4px}
-.note{align-self:center;font-size:12px;color:var(--mut)}
-.pend{border:1px solid var(--warn);background:var(--bg)}
-form{display:flex;gap:8px;margin-top:10px}
-input{flex:1;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
-button{padding:8px 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:inherit;cursor:pointer}
-button:disabled{opacity:.45;cursor:not-allowed}button.ok{background:var(--ok)}button.no{background:var(--bad)}
-button.ghost{background:transparent;color:var(--fg);border:1px solid var(--bd)}
+.tabs{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+.tabs button{background:transparent;color:var(--fg);border:1px solid var(--bd)}.tabs button.on{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+button{padding:8px 14px;border:0;border-radius:8px;background:var(--acc);color:var(--accfg);font:inherit;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}button.no{background:var(--bad);color:#fff}
+button.ghost{background:transparent;color:var(--fg);border:1px solid var(--bd)}button.sm{padding:4px 10px;font-size:13px}
+input,select{padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row input{flex:1;min-width:120px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.prod{border:1px solid var(--bd);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:4px}
+.prod b{font-size:14px}.price{color:var(--acc);font-weight:600}.low{color:var(--warn);font-size:12px}.out{color:var(--bad);font-size:12px}
+.card{border:1px solid var(--bd);border-radius:10px;padding:10px;margin-bottom:8px}
+.tag{padding:1px 8px;border-radius:99px;font-size:11px;border:1px solid var(--bd);color:var(--mut)}
+.tag.open{color:var(--warn);border-color:var(--warn)}.tag.resolved,.tag.delivered{color:var(--acc);border-color:var(--acc)}
+.cart{border-top:1px solid var(--bd);margin-top:12px;padding-top:10px}
+#log{height:420px;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.m{padding:9px 12px;border-radius:12px;max-width:92%;white-space:pre-wrap;overflow-wrap:anywhere}
+.u{align-self:flex-end;background:var(--acc);color:var(--accfg)}.a{background:var(--bg);border:1px solid var(--bd)}
+.flag{background:transparent;border:1px solid var(--bad);color:var(--bad)}
+.conf{border:1px solid var(--warn);background:var(--bg)}
+form.chat{display:flex;gap:8px;margin-top:10px}form.chat input{flex:1}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.chips button{background:var(--bg);color:var(--fg);border:1px solid var(--bd);font-size:12px;padding:5px 9px}
-.ap{border:1px solid var(--bd);border-radius:8px;padding:10px;margin-bottom:8px}.ap.high{border-color:var(--bad)}
-.ap .row{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
-.tag{padding:1px 8px;border-radius:99px;font-size:11px;border:1px solid var(--bd)}
-.tag.high{color:var(--bad);border-color:var(--bad)}.tag.medium{color:var(--warn);border-color:var(--warn)}.tag.low{color:var(--ok)}
-.pending{color:var(--warn)}.approved{color:var(--ok)}.denied{color:var(--bad)}
-table{width:100%;border-collapse:collapse;font-size:12px}td,th{padding:4px 6px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top}
-#audit{max-height:330px;overflow:auto}.stack{display:flex;flex-direction:column;gap:16px}
-#login{max-width:380px;margin:60px auto;padding:20px;background:var(--card);border:1px solid var(--bd);border-radius:12px}
-#login form{flex-direction:column}#err{color:var(--bad);font-size:13px;min-height:18px}
+.stack{display:flex;flex-direction:column;gap:16px}
+#login{max-width:400px;margin:50px auto;padding:22px;background:var(--card);border:1px solid var(--bd);border-radius:14px}
+#login form{display:flex;flex-direction:column;gap:8px}#err{color:var(--bad);font-size:13px;min-height:18px}
 .acct{display:flex;flex-direction:column;gap:6px;margin-top:12px}.acct button{text-align:left}
-.hide{display:none!important}
+.hide{display:none!important}.empty{color:var(--mut);font-size:14px}
 </style></head><body>
 <div id="login">
-  <h1>Sentinel</h1><p class="sub">Sign in to continue</p>
+  <h1>FreshCart</h1><p class="sub">Fresh groceries, delivered. Sign in to continue.</p>
   <form id="lf"><input id="lu" placeholder="Username" autocomplete="username"><input id="lp" type="password" placeholder="Password" autocomplete="current-password">
   <div id="err"></div><button>Sign in</button></form>
   <div class="acct"><span class="sub">Demo accounts (password: demo1234)</span>
-    <button class="ghost" data-u="meera">meera: employee (Finance)</button>
-    <button class="ghost" data-u="priya">priya: employee (Finance)</button>
-    <button class="ghost" data-u="dev">dev: approver (Security)</button>
-    <button class="ghost" data-u="vikram">vikram: admin (IT)</button></div>
+    <button class="ghost" data-u="yash">Customer: Yash Mehta</button>
+    <button class="ghost" data-u="anita">Customer: Anita Desai</button>
+    <button class="ghost" data-u="admin">Store admin: Sam Carter</button></div>
 </div>
 <div id="app" class="hide">
-<header><h1>Sentinel</h1><span class="sub">Safe, auditable access-governance agent</span>
+<header><h1>FreshCart</h1><span class="sub" id="tag"></span><span class="grow"></span>
   <span class="who" id="who"></span><button class="ghost" id="out">Sign out</button></header>
 <main>
-<section><h2>Chat</h2><div id="log"></div>
-<form id="f"><input id="q" placeholder="Ask about access or policy..." autocomplete="off"><button>Send</button></form>
+<div class="stack" id="left"></div>
+<section><h2>Assistant</h2><div id="log"></div>
+<form class="chat" id="f"><input id="q" placeholder="Ask the assistant..." autocomplete="off"><button>Send</button></form>
 <div class="chips" id="chips"></div></section>
-<div class="stack">
-<section id="apSec" class="hide"><h2>Approvals waiting</h2><div id="aps"></div></section>
-<section><h2>Audit log</h2><div id="audit"></div></section>
-</div></main></div>
+</main></div>
 <script>
 const $=s=>document.querySelector(s);
 const esc=t=>String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let me=null,token=sessionStorage.getItem("tok"),sid=sessionStorage.getItem("sid")||crypto.randomUUID(),timer=null;
+const nice=s=>String(s||"").replace(/_/g," ");
+let me=null,token=sessionStorage.getItem("tok"),sid=sessionStorage.getItem("sid")||crypto.randomUUID(),tab="shop",cart={},prods=[];
 sessionStorage.setItem("sid",sid);
 async function api(url,body,method){
   const r=await fetch(url,{method:method||(body?"POST":"GET"),headers:{"content-type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:body?JSON.stringify(body):undefined});
   if(r.status===401&&url!=="/auth/login"){logout();throw new Error("Please sign in again.")}
   const d=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(d.detail||"Request failed");return d}
+  if(!r.ok)throw new Error(typeof d.detail==="string"?d.detail:"Request failed");return d}
 document.querySelectorAll(".acct button").forEach(b=>b.onclick=()=>{$("#lu").value=b.dataset.u;$("#lp").value="demo1234";$("#lf").requestSubmit()});
 $("#lf").onsubmit=async e=>{e.preventDefault();$("#err").textContent="";
   try{const d=await api("/auth/login",{username:$("#lu").value,password:$("#lp").value});
     token=d.token;sessionStorage.setItem("tok",token);sid=crypto.randomUUID();sessionStorage.setItem("sid",sid);start(d.user)}
   catch(x){$("#err").textContent=x.message}};
-function logout(){token=null;sessionStorage.removeItem("tok");clearInterval(timer);$("#app").classList.add("hide");$("#login").classList.remove("hide");$("#lp").value=""}
+function logout(){token=null;cart={};sessionStorage.removeItem("tok");$("#app").classList.add("hide");$("#login").classList.remove("hide");$("#lp").value=""}
 $("#out").onclick=logout;
-const EX={employee:["What access do I have?","Can I get FinanceApp write access?","What is the review policy for admin access?"],
- approver:["What access does Priya Sharma have?","Can Arjun Mehta get FinanceApp admin?","How often are admin entitlements reviewed?"],
- admin:["What access does Priya Sharma have?","Revoke Priya Sharma's FinanceApp admin because she moved to Sales","Give Karan Joshi AWS console access"]};
-function start(u){me=u;$("#login").classList.add("hide");$("#app").classList.remove("hide");
-  $("#who").innerHTML=`<b>${esc(u.display_name)}</b> · ${esc(u.department)} · ${esc(u.role)}`;
-  $("#log").innerHTML="";note("Signed in as "+u.display_name+" ("+u.role+")");
-  $("#chips").innerHTML=EX[u.role].map(e=>`<button type="button">${esc(e)}</button>`).join("");
-  $("#apSec").classList.toggle("hide",!u.can_approve);refresh();clearInterval(timer);timer=setInterval(refresh,5000)}
-$("#chips").onclick=e=>{if(e.target.tagName==="BUTTON")send(e.target.textContent)};
-function bubble(text,cls){const d=document.createElement("div");d.className="m "+cls;
-  const m=/\n*\(Tools used: (.+?)\)\s*$/.exec(text);const body=m?text.slice(0,m.index):text;d.textContent=body;
-  if(m){const s=document.createElement("div");s.className="meta";s.textContent="Used: "+m[1];d.append(s)}
-  $("#log").append(d);$("#log").scrollTop=1e9;return d}
-function note(t){const d=document.createElement("div");d.className="note";d.textContent=t;$("#log").append(d)}
-async function send(m){if(!m.trim())return;bubble(m,"u");$("#q").value="";
-  try{const r=await api("/chat",{session_id:sid,message:m});const d=bubble(r.answer,"a");
-    if(r.pending_approval){d.classList.add("pend");const s=document.createElement("div");s.className="meta";
-      s.textContent=me.can_approve?"Waiting for approval. Review it in the Approvals panel.":"Sent to an approver. You will see the result here once it is decided.";d.append(s)}
-    refresh()}catch(e){note(e.message)}}
-$("#f").onsubmit=e=>{e.preventDefault();send($("#q").value)};
-async function refresh(){try{await Promise.all([audit(),me.can_approve?approvals():0])}catch(e){}}
-async function approvals(){const rows=await api("/approvals");
-  $("#aps").innerHTML=rows.length?rows.map(r=>`<div class="ap ${esc(r.risk)}"><div>${esc(r.summary)}</div>
-   <div class="row"><span class="tag ${esc(r.risk)}">${esc(r.risk)} risk</span><span class="sub">requested by ${esc(r.requested_by)}</span></div>
-   <div class="row"><button class="ok" data-id="${esc(r.id)}" data-d="approve" ${r.can_decide?"":"disabled"}>Approve</button>
-   <button class="no" data-id="${esc(r.id)}" data-d="deny" ${r.can_decide?"":"disabled"}>Deny</button>
-   ${r.can_decide?"":'<span class="sub">You cannot approve changes to your own access.</span>'}</div></div>`).join(""):'<span class="sub">Nothing waiting.</span>';
-  document.querySelectorAll("#aps button").forEach(b=>b.onclick=()=>decide(b.dataset.id,b.dataset.d))}
-async function decide(id,d){try{const r=await api("/approvals/"+id,{decision:d});note((d==="approve"?"Approved. ":"Denied. ")+r.answer.split("\n")[0]);await refresh()}catch(e){note(e.message)}}
-async function audit(){const rows=await api("/audit?limit=40");
-  $("#audit").innerHTML="<table><tr><th>Time</th><th>User</th><th>Action</th><th>Tool</th><th>Approval</th></tr>"+rows.map(r=>
-   `<tr><td>${esc(r.ts.slice(11,19))}</td><td>${esc(r.username)}</td><td>${esc(r.action)}</td><td>${esc(r.tool||"")}</td><td>${r.approval_status?`<span class="tag ${esc(r.approval_status)}">${esc(r.approval_status)}</span>`:""}</td></tr>`).join("")+"</table>"}
-(async()=>{if(token){try{start(await api("/auth/me"))}catch(e){}}})();
+const EX={customer:["Where is my order?","Do you have milk?","An item was missing from my order","What is your refund policy?"],
+ admin:["What requests do I have to resolve?","What is the request of Yash?","Which items are low on stock?"]};
+function start(u){me=u;tab=u.role==="admin"?"requests":"shop";$("#login").classList.add("hide");$("#app").classList.remove("hide");
+  $("#who").textContent=u.display_name+" ("+u.role+")";$("#tag").textContent=u.role==="admin"?"Store admin console":"Online grocery store";
+  $("#log").innerHTML="";say("a",u.role==="admin"?"Hi "+u.display_name.split(" ")[0]+". Ask me what needs resolving.":"Hi "+u.display_name.split(" ")[0]+"! Ask me about products, your orders or any problem.");
+  $("#chips").innerHTML=EX[u.role].map(t=>`<button data-t="${esc(t)}">${esc(t)}</button>`).join("");
+  document.querySelectorAll("#chips button").forEach(b=>b.onclick=()=>{$("#q").value=b.dataset.t;$("#f").requestSubmit()});
+  render()}
+function say(cls,text,extra){const d=document.createElement("div");d.className="m "+cls;d.textContent=text;if(extra)d.append(extra);$("#log").append(d);$("#log").scrollTop=1e9;return d}
+$("#f").onsubmit=async e=>{e.preventDefault();const q=$("#q").value.trim();if(!q)return;$("#q").value="";say("u",q);const w=say("a","...");
+  try{handle(w,await api("/chat",{session_id:sid,message:q}))}catch(x){w.textContent=x.message}};
+function handle(w,d){
+  w.className="m "+(d.flagged?"flag":"a");w.textContent=d.answer;
+  if(d.pending_approval){w.className="m conf";const p=d.pending_approval,r=document.createElement("div");r.className="row";r.style.marginTop="8px";
+    const ok=document.createElement("button"),no=document.createElement("button");ok.textContent="Confirm";no.textContent="Cancel";no.className="no";
+    const go=async dec=>{ok.disabled=no.disabled=true;const w2=say("a","...");try{handle(w2,await api("/confirmations/"+p.id,{decision:dec}));r.remove();render()}catch(x){w2.textContent=x.message}};
+    ok.onclick=()=>go("approve");no.onclick=()=>go("deny");r.append(ok,no);w.append(r)}
+  if(d.tools_used.length)render()}
+async function render(){const L=$("#left");try{me.role==="admin"?await adminView(L):await customerView(L)}catch(x){L.innerHTML=`<section class="empty">${esc(x.message)}</section>`}}
+// ---------------- customer ----------------
+async function customerView(L){
+  const tabs=[["shop","Shop"],["orders","My orders"],["reqs","My requests"]];
+  let body="";
+  if(tab==="shop"){const d=await api("/products?limit=50");prods=d.products;body=shopHtml()}
+  if(tab==="orders"){const o=await api("/orders");body=o.length?o.map(x=>`<div class="card"><div class="row"><b>Order ${x.order_id}</b><span class="tag ${esc(x.status)}">${esc(nice(x.status))}</span><span class="grow"></span><b>${esc(x.total)}</b></div>
+    <div class="sub">Placed ${esc(x.placed_on)} - ${esc(x.eta)}</div><div>${x.items.map(i=>esc(i.qty+" x "+i.product)).join(", ")}</div></div>`).join(""):'<p class="empty">No orders yet.</p>'}
+  if(tab==="reqs"){const r=await api("/requests");body=(r.length?r.map(x=>`<div class="card"><div class="row"><b>Request ${x.request_id}</b><span class="tag">${esc(nice(x.category))}</span><span class="tag ${esc(x.status)}">${esc(x.status)}</span></div>
+    <div>${esc(x.description)}</div>${x.resolution?`<div class="sub">Resolution: ${esc(x.resolution)}</div>`:""}</div>`).join(""):'<p class="empty">No requests.</p>')+
+    `<p class="sub">Something wrong with an order? Tell the assistant, for example "A strawberry pack was missing from order 1001".</p>`}
+  L.innerHTML=`<section><div class="tabs">${tabs.map(t=>`<button data-tab="${t[0]}" class="${tab===t[0]?"on":""}">${t[1]}</button>`).join("")}</div>${body}</section>`;
+  L.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
+  if(tab==="shop")wireShop(L)}
+function shopHtml(q=$("#sq")?.value||"",c=$("#sc")?.value||""){
+  const cats=[...new Set(prods.map(p=>p.category))];
+  const lines=Object.entries(cart).map(([id,n])=>{const p=prods.find(x=>x.id==id);return p?{p,n}:null}).filter(Boolean);
+  const total=lines.reduce((s,l)=>s+l.p.price_cents*l.n,0);
+  return `<div class="row" style="margin-bottom:10px"><input id="sq" placeholder="Search products" value="${esc(q)}"><select id="sc"><option value="">All</option>${cats.map(x=>`<option ${x===c?"selected":""}>${esc(x)}</option>`).join("")}</select></div>
+  <div class="grid">${prods.filter(p=>(!q||p.name.toLowerCase().includes(q.toLowerCase()))&&(!c||p.category===c)).map(p=>`<div class="prod"><b>${esc(p.name)}</b><span class="sub">${esc(p.unit)}</span><span class="price">${esc(p.price)}</span>
+   ${p.stock===0?'<span class="out">Out of stock</span>':p.stock<=10?`<span class="low">Only ${p.stock} left</span>`:""}<button class="sm" data-add="${p.id}" ${p.stock===0?"disabled":""}>Add</button></div>`).join("")}</div>
+  <div class="cart"><h2>Cart</h2>${lines.length?lines.map(l=>`<div class="row"><span class="grow">${l.n} x ${esc(l.p.name)}</span><span>$${(l.p.price_cents*l.n/100).toFixed(2)}</span><button class="ghost sm" data-rm="${l.p.id}">-</button></div>`).join("")+
+  `<div class="row" style="margin-top:8px"><b class="grow">Total $${(total/100).toFixed(2)}</b><button id="place">Place order</button></div><div id="oerr" class="sub"></div>`:'<p class="empty">Your cart is empty.</p>'}</div>`}
+function wireShop(L){
+  const redo=()=>{L.querySelector("section").innerHTML=`<div class="tabs">${[["shop","Shop"],["orders","My orders"],["reqs","My requests"]].map(t=>`<button data-tab="${t[0]}" class="${tab===t[0]?"on":""}">${t[1]}</button>`).join("")}</div>`+shopHtml();
+    L.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});wireShop(L);const s=$("#sq");s.focus();s.setSelectionRange(s.value.length,s.value.length)};
+  $("#sq").oninput=redo;$("#sc").onchange=redo;
+  L.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>{const id=b.dataset.add;cart[id]=Math.min((cart[id]||0)+1,20);redo()});
+  L.querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>{const id=b.dataset.rm;cart[id]--;if(cart[id]<=0)delete cart[id];redo()});
+  const pl=$("#place");if(pl)pl.onclick=async()=>{pl.disabled=true;
+    try{const o=await api("/orders",{items:Object.entries(cart).map(([id,n])=>({product_id:+id,qty:n}))});cart={};tab="orders";say("a","Order "+o.order_id+" placed. Total "+o.total+". "+o.eta+".");render()}
+    catch(x){$("#oerr").textContent=x.message;pl.disabled=false}}}
+// ---------------- admin ----------------
+async function adminView(L){
+  const [rq,ls,al]=await Promise.all([api("/admin/requests"),api("/admin/low-stock"),api("/admin/alerts")]);
+  L.innerHTML=`<section><h2>Requests to resolve (${rq.open_total})</h2>${rq.requests.length?rq.requests.map(r=>`<div class="card"><div class="row"><b>Request ${r.request_id}</b><span class="tag">${esc(nice(r.category))}</span><span class="sub">${esc(r.customer)}${r.order_id?" - order "+r.order_id:""}</span></div>
+    <div>${esc(r.issue)}</div><div class="row" style="margin-top:8px"><input data-note="${r.request_id}" placeholder="Resolution note" value="Resolved by store admin"><button class="sm" data-res="${r.request_id}">Resolve</button></div></div>`).join(""):'<p class="empty">Nothing waiting. All caught up.</p>'}</section>
+  <section><h2>Low stock</h2>${ls.length?ls.map(p=>`<div class="row"><span class="grow">${esc(p.name)}</span><span class="low">${p.stock} left</span></div>`).join(""):'<p class="empty">Stock levels are fine.</p>'}</section>
+  <section><h2>Security alerts (${al.length})</h2>${al.length?al.slice(0,8).map(a=>`<div class="card"><div class="row"><b>${esc(a.username)}</b><span class="tag open">${esc(nice(a.category))}</span><span class="sub">${esc(a.ts.slice(0,16).replace("T"," "))}</span></div><div class="sub">${esc(a.message)}</div></div>`).join(""):'<p class="empty">No flagged messages.</p>'}</section>`;
+  L.querySelectorAll("[data-res]").forEach(b=>b.onclick=async()=>{const id=b.dataset.res,note=L.querySelector(`[data-note="${id}"]`).value;b.disabled=true;
+    try{await api(`/admin/requests/${id}/resolve`,{resolution:note});say("a","Request "+id+" resolved.");render()}catch(x){b.disabled=false;alert(x.message)}})}
+if(token)api("/auth/me").then(start).catch(()=>{});
 </script></body></html>
