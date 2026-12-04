@@ -53,9 +53,9 @@ def test_place_order_and_stock_limits(seeded):
     c = client_with([])
     h = login(c, "yash")
     o = c.post("/orders", json={"items": [{"product_id": 1, "qty": 2}, {"product_id": 6, "qty": 1}]}, headers=h).json()
-    assert o["total"] == "$3.57" and o["status"] == "placed"
+    assert o["total"] == "₹150.00" and o["status"] == "placed"
     assert o["order_id"] in [x["order_id"] for x in c.get("/orders", headers=h).json()]
-    bad = c.post("/orders", json={"items": [{"product_id": 8, "qty": 6}]}, headers=h)
+    bad = c.post("/orders", json={"items": [{"product_id": 4, "qty": 6}]}, headers=h)
     assert bad.status_code == 400 and "left in stock" in bad.json()["detail"]
     assert c.post("/orders", json={"items": [{"product_id": 1, "qty": 99}]}, headers=h).status_code == 422
 

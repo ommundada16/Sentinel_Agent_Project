@@ -12,14 +12,14 @@ def test_search_products_and_stock(seeded):
         assert [p["name"] for p in items] == ["Whole Milk"] and not more
         dairy, _ = repo.search_products(s, category="dairy")
         assert {p["category"] for p in dairy} == {"Dairy"}
-        assert {p["name"] for p in repo.low_stock(s)} >= {"Spinach", "Oranges"}
+        assert {p["name"] for p in repo.low_stock(s)} >= {"Strawberries", "Croissants"}
 
 
 def test_place_order_uses_db_prices_and_decrements_stock(seeded):
     with db.session_scope() as s:
         before = repo.get_product(s, 10)["stock"]
         out = repo.place_order(s, 2, [{"product_id": 10, "qty": 2}, {"product_id": 10, "qty": 1}])
-    assert out["total"] == "$5.67" and out["status"] == "placed"
+    assert out["total"] == "₹204.00" and out["status"] == "placed"
     with db.session_scope() as s:
         assert repo.get_product(s, 10)["stock"] == before - 3
 
@@ -27,7 +27,7 @@ def test_place_order_uses_db_prices_and_decrements_stock(seeded):
 def test_cannot_order_more_than_stock(seeded):
     with db.session_scope() as s:
         with pytest.raises(repo.OrderError):
-            repo.place_order(s, 2, [{"product_id": 8, "qty": 6}])  # only 5 spinach
+            repo.place_order(s, 2, [{"product_id": 4, "qty": 6}])  # only 5 strawberries
 
 
 def test_customer_sees_only_own_orders(seeded):
@@ -71,7 +71,7 @@ def test_resolve_request_only_once(seeded):
 
 
 def test_concurrent_buyers_cannot_oversell(tmp_path):
-    """Race condition guard: 10 shoppers race for 5 spinach (id 8). Exactly stock-many may succeed, stock never goes negative.
+    """Race condition guard: 10 shoppers race for 5 strawberries (id 4). Exactly stock-many may succeed, stock never goes negative.
     Uses its own file DB so real threads/connections are involved (the shared in-memory test DB is single-connection)."""
     import threading
 
@@ -92,7 +92,7 @@ def test_concurrent_buyers_cannot_oversell(tmp_path):
     def buy():
         try:
             with Session(eng) as s:
-                repo.place_order(s, 2, [{"product_id": 8, "qty": 1}])
+                repo.place_order(s, 2, [{"product_id": 4, "qty": 1}])
                 s.commit()
             results.append(True)
         except Exception:
@@ -102,5 +102,5 @@ def test_concurrent_buyers_cannot_oversell(tmp_path):
     [t.start() for t in threads]
     [t.join() for t in threads]
     with Session(eng) as s:
-        left = s.get(Product, 8).stock
+        left = s.get(Product, 4).stock
     assert left >= 0 and results.count(True) + left == 5 and results.count(True) <= 5
