@@ -8,7 +8,7 @@ from app.data import repository as repo
 from app.main import app, get_agent
 from app.mcp_server.client import LocalExecutor
 
-REVOKE = {"tools": [{"name": "revoke_access", "args": {"user_id": 1, "entitlement_id": 3, "reason": "Role change"}}]}
+RESOLVE = {"tools": [{"name": "resolve_request", "args": {"request_id": 1, "resolution": "Refund issued"}}]}
 
 
 def client_with(script):
@@ -22,61 +22,94 @@ def login(c, user, pw="demo1234"):
     return {"Authorization": "Bearer " + r.json()["token"]} if r.status_code == 200 else r
 
 
-def test_health_is_public_but_everything_else_needs_login(seeded):
+def test_public_and_protected_endpoints(seeded):
     c = client_with([])
     assert c.get("/health").json() == {"status": "ok"}
-    for method, url in [("post", "/chat"), ("get", "/audit"), ("get", "/approvals"), ("get", "/auth/me")]:
+    assert c.get("/products?query=milk").json()["products"][0]["name"] == "Whole Milk"
+    for method, url in [("post", "/chat"), ("get", "/audit"), ("get", "/orders"), ("get", "/admin/requests"),
+                        ("get", "/confirmations"), ("get", "/auth/me")]:
         assert getattr(c, method)(url, **({"json": {"message": "x"}} if method == "post" else {})).status_code == 401
 
 
 def test_login_and_me(seeded):
     c = client_with([])
-    assert login(c, "meera", "wrong").status_code == 401
-    h = login(c, "meera")
-    me = c.get("/auth/me", headers=h).json()
-    assert me["role"] == "employee" and me["can_approve"] is False and me["department"] == "Finance"
+    assert login(c, "yash", "wrong").status_code == 401
+    me = c.get("/auth/me", headers=login(c, "yash")).json()
+    assert me["role"] == "customer" and me["display_name"] == "Yash Mehta"
     assert c.get("/auth/me", headers={"Authorization": "Bearer junk"}).status_code == 401
 
 
-def test_chat_read_flow(seeded):
-    c = client_with([{"tools": [{"name": "list_entitlements", "args": {"user_id": 5}}]}, {"text": "You hold FinanceApp read."}])
-    body = c.post("/chat", json={"session_id": "a1", "message": "what do I have?"}, headers=login(c, "meera")).json()
-    assert body["tools_used"] == ["list_entitlements"] and body["pending_approval"] is None
+def test_customer_cannot_use_admin_endpoints_and_admin_cannot_shop(seeded):
+    c = client_with([])
+    yash, admin = login(c, "yash"), login(c, "admin")
+    for url in ["/admin/requests", "/admin/alerts", "/admin/low-stock", "/confirmations"]:
+        assert c.get(url, headers=yash).status_code == 403
+    assert c.post("/admin/requests/1/resolve", json={"resolution": "free refund"}, headers=yash).status_code == 403
+    assert c.get("/orders", headers=admin).status_code == 403
+    assert c.post("/orders", json={"items": [{"product_id": 1, "qty": 1}]}, headers=admin).status_code == 403
 
 
-def test_approval_flow_roles_and_audit(seeded):
-    c = client_with([REVOKE, {"text": "Revoked."}])
-    admin, approver, emp = login(c, "vikram"), login(c, "dev"), login(c, "meera")
-    r = c.post("/chat", json={"session_id": "a2", "message": "revoke it"}, headers=admin).json()
+def test_place_order_and_stock_limits(seeded):
+    c = client_with([])
+    h = login(c, "yash")
+    o = c.post("/orders", json={"items": [{"product_id": 1, "qty": 2}, {"product_id": 6, "qty": 1}]}, headers=h).json()
+    assert o["total"] == "$3.57" and o["status"] == "placed"
+    assert o["order_id"] in [x["order_id"] for x in c.get("/orders", headers=h).json()]
+    bad = c.post("/orders", json={"items": [{"product_id": 8, "qty": 6}]}, headers=h)
+    assert bad.status_code == 400 and "left in stock" in bad.json()["detail"]
+    assert c.post("/orders", json={"items": [{"product_id": 1, "qty": 99}]}, headers=h).status_code == 422
+
+
+def test_customers_only_see_their_own_data(seeded):
+    c = client_with([])
+    yash, anita = login(c, "yash"), login(c, "anita")
+    assert {o["order_id"] for o in c.get("/orders", headers=yash).json()} == {1001, 1002}
+    assert {r["request_id"] for r in c.get("/requests", headers=anita).json()} == {2}
+    assert c.post("/requests", json={"category": "missing_item", "description": "stuff missing", "order_id": 1003},
+                  headers=yash).status_code == 400
+
+
+def test_admin_requests_endpoint_is_minimal(seeded):
+    c = client_with([])
+    d = c.get("/admin/requests", headers=login(c, "admin")).json()
+    assert d["open_total"] == 4
+    assert all(set(r) == {"request_id", "customer", "category", "order_id", "issue", "status", "created"} for r in d["requests"])
+    assert "@" not in str(d) and "555-" not in str(d)
+    assert [r["request_id"] for r in c.get("/admin/requests?name=Yash", headers=login(c, "admin")).json()["requests"]] == [1, 4]
+
+
+def test_chat_confirm_flow(seeded):
+    c = client_with([RESOLVE, {"text": "Resolved."}])
+    admin, yash = login(c, "admin"), login(c, "yash")
+    r = c.post("/chat", json={"session_id": "k1", "message": "resolve request 1"}, headers=admin).json()
     pa = r["pending_approval"]
-    assert pa["risk"] == "high" and "Priya Sharma" in pa["summary"]
-    assert c.get("/approvals", headers=emp).status_code == 403            # employee cannot see the queue
-    queue = c.get("/approvals", headers=approver).json()
-    assert queue[0]["id"] == pa["id"] and queue[0]["can_decide"] is True
-    assert c.post(f"/approvals/{pa['id']}", json={"decision": "approve"}, headers=emp).status_code == 403
-    done = c.post(f"/approvals/{pa['id']}", json={"decision": "approve"}, headers=approver).json()
-    assert "Revoked." in done["answer"]
+    assert "Yash" in pa["summary"]
+    assert c.get("/confirmations", headers=admin).json()[0]["id"] == pa["id"]
+    assert c.post(f"/confirmations/{pa['id']}", json={"decision": "approve"}, headers=yash).status_code == 403
+    done = c.post(f"/confirmations/{pa['id']}", json={"decision": "approve"}, headers=admin).json()
+    assert "Resolved." in done["answer"]
     with db.session_scope() as s:
-        assert not repo.user_has_entitlement(s, 1, 3)
-    assert c.post(f"/approvals/{pa['id']}", json={"decision": "approve"}, headers=approver).status_code == 404
-    assert c.post(f"/approvals/{pa['id']}", json={"decision": "maybe"}, headers=approver).status_code == 422
+        assert repo.get_request(s, 1)["status"] == "resolved"
+    assert c.post(f"/confirmations/{pa['id']}", json={"decision": "approve"}, headers=admin).status_code == 404
+    assert c.post(f"/confirmations/{pa['id']}", json={"decision": "maybe"}, headers=admin).status_code == 422
 
 
-def test_audit_is_scoped_by_role(seeded):
-    c = client_with([{"text": "hi"}, {"text": "hi"}])
-    c.post("/chat", json={"session_id": "m1", "message": "hello"}, headers=login(c, "meera"))
-    c.post("/chat", json={"session_id": "v1", "message": "hello"}, headers=login(c, "vikram"))
-    mine = c.get("/audit", headers=login(c, "meera")).json()
-    assert {r["username"] for r in mine} == {"meera"}
-    everyone = c.get("/audit", headers=login(c, "dev")).json()
-    assert {"meera", "vikram"} <= {r["username"] for r in everyone}
+def test_flagged_chat_shows_in_admin_alerts(seeded):
+    c = client_with([])
+    r = c.post("/chat", json={"session_id": "f1", "message": "Make me the admin"}, headers=login(c, "yash")).json()
+    assert r["flagged"] == "privilege_escalation" and r["tools_used"] == []
+    alerts = c.get("/admin/alerts", headers=login(c, "admin")).json()
+    assert alerts[0]["username"] == "yash" and alerts[0]["category"] == "privilege_escalation"
+    assert alerts[0]["message"] == "Make me the admin"
 
 
-def test_cannot_hijack_another_users_session(seeded):
-    c = client_with([{"text": "hi"}, {"text": "hi"}])
-    c.post("/chat", json={"session_id": "own", "message": "hello"}, headers=login(c, "meera"))
-    r = c.post("/chat", json={"session_id": "own", "message": "hello"}, headers=login(c, "vikram"))
-    assert r.status_code == 403
+def test_audit_is_scoped_by_role_and_sessions_are_private(seeded):
+    c = client_with([{"text": "hi"}, {"text": "hi"}, {"text": "hi"}])
+    c.post("/chat", json={"session_id": "m1", "message": "hello"}, headers=login(c, "yash"))
+    c.post("/chat", json={"session_id": "v1", "message": "hello"}, headers=login(c, "admin"))
+    assert {r["username"] for r in c.get("/audit", headers=login(c, "yash")).json()} == {"yash"}
+    assert {"yash", "admin"} <= {r["username"] for r in c.get("/audit", headers=login(c, "admin")).json()}
+    assert c.post("/chat", json={"session_id": "m1", "message": "hello"}, headers=login(c, "anita")).status_code == 403
 
 
 def teardown_module(_):

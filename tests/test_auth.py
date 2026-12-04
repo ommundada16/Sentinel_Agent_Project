@@ -11,9 +11,9 @@ def test_password_hash_roundtrip_and_salt():
 
 
 def test_token_roundtrip_expiry_and_tamper():
-    t = auth.create_token("meera")
-    assert auth.read_token(t) == "meera"
-    assert auth.read_token(auth.create_token("meera", ttl=-1)) is None  # expired
+    t = auth.create_token("yash")
+    assert auth.read_token(t) == "yash"
+    assert auth.read_token(auth.create_token("yash", ttl=-1)) is None  # expired
     payload, sig = t.rsplit(".", 1)
     assert auth.read_token(payload + "." + "0" * len(sig)) is None       # bad signature
     assert auth.read_token("nonsense") is None
@@ -21,13 +21,13 @@ def test_token_roundtrip_expiry_and_tamper():
 
 def test_authenticate_and_lockout(seeded):
     auth._failed.clear()
-    p = auth.authenticate("Vikram", "demo1234")  # username is case-insensitive
-    assert p and p.role == "admin" and p.employee_id == 4 and p.department == "IT"
-    assert auth.authenticate("vikram", "nope") is None
+    p = auth.authenticate("Admin", "demo1234")  # username is case-insensitive
+    assert p and p.role == "admin" and p.account_id == 1
+    assert auth.authenticate("admin", "nope") is None
     assert auth.authenticate("ghost", "demo1234") is None
     for _ in range(5):
-        auth.authenticate("dev", "bad")
+        auth.authenticate("anita", "bad")
     with pytest.raises(HTTPException) as e:
-        auth.authenticate("dev", "demo1234")  # locked even with the right password
+        auth.authenticate("anita", "demo1234")  # locked even with the right password
     assert e.value.status_code == 429
     auth._failed.clear()

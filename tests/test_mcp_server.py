@@ -29,8 +29,10 @@ def file_db(tmp_path, monkeypatch):
 @pytest.mark.skipif(os.environ.get("TEST_DATABASE_URL", "").startswith("postgres"), reason="sqlite file db only")
 def test_mcp_roundtrip(file_db):
     ex = MCPExecutor()
-    assert set(ex.list_tools()) == {"lookup_user", "list_entitlements", "check_policy",
-                                    "search_governance_docs", "request_access", "revoke_access"}
-    users = ex.call("lookup_user", {"name_or_email": "Priya Sharma"})
-    assert users["matches"][0]["id"] == 1
+    from app.agent.schemas import ALLOWED_TOOLS
+
+    assert set(ex.list_tools()) == set(ALLOWED_TOOLS)
+    r = ex.call("find_requests", {"customer_name": "Yash", "actor_id": 1, "actor_role": "admin"})
+    assert [x["request_id"] for x in r["requests"]] == [1, 4]
+    assert "error" in ex.call("list_open_requests", {"actor_id": 2, "actor_role": "customer"})
     ex.close()

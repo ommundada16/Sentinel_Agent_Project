@@ -7,19 +7,18 @@ from app.mcp_server import tools
 
 
 def test_topk_returns_relevant_doc_with_score_and_title(seeded):
-    vec = HashEmbeddingProvider().embed(["how often are privileged administrator entitlements reviewed"])[0]
+    vec = HashEmbeddingProvider().embed(["delivery slots and the delivery fee for small orders"])[0]
     with db.session_scope() as s:
         hits = repo.search_doc_chunks(s, vec, k=3)
     assert len(hits) == 3
-    assert hits[0]["title"] == "Access Review Policy"
+    assert hits[0]["title"] == "Delivery Policy"
     assert hits[0]["score"] >= hits[1]["score"]
 
 
 def test_tool_returns_citations_and_applies_relevance_floor(seeded):
-    res = tools.search_governance_docs("what happens to access when someone leaves the company")
-    assert res["results"][0]["title"] == "Joiner Mover Leaver Policy"
-    nothing = tools.search_governance_docs("zzzz qqqq xxxx")
-    assert nothing["results"] == []
+    res = tools.search_store_policies("freshness guarantee spoiled bruised fresh item")
+    assert res["results"][0]["title"] == "Freshness Guarantee"
+    assert tools.search_store_policies("zzzz qqqq xxxx")["results"] == []
 
 
 @pytest.mark.ml

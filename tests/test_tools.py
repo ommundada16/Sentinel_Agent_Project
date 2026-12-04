@@ -1,54 +1,40 @@
-import pytest
-from pydantic import ValidationError
-
-from app.agent.schemas import ALLOWED_TOOLS, TOOL_SPECS, llm_tool_definitions
 from app.mcp_server import tools
 
-
-def test_lookup_and_list(seeded):
-    u = tools.lookup_user("Priya Sharma")["matches"][0]
-    ents = tools.list_entitlements(u["id"])["entitlements"]
-    assert any(e["permission"] == "admin" and e["sensitivity"] == "high" for e in ents)
+PERSONAL = ("@", "555-", "Lake View", "Park Avenue", "Green Street")
 
 
-@pytest.mark.parametrize("uid,eid,allowed", [
-    (5, 3, True),    # Finance user is eligible for FinanceApp admin
-    (6, 3, False),   # Sales not eligible for FinanceApp admin
-    (10, 10, False), # inactive user
-    (1, 3, False),   # already holds it
-    (6, 1, True),    # low sensitivity, active
-])
-def test_check_policy_cases(seeded, uid, eid, allowed):
-    assert tools.check_policy(uid, eid)["allowed"] is allowed
+def test_customer_tools_are_scoped_to_the_actor(seeded):
+    mine = tools.list_my_orders(actor_id=2, actor_role="customer")["orders"]
+    assert {o["order_id"] for o in mine} == {1001, 1002}
+    assert "error" in tools.get_order_status(1003, actor_id=2, actor_role="customer")  # Anita's order
+    assert tools.get_order_status(1001, actor_id=2, actor_role="customer")["items"]
 
 
-def test_write_tools(seeded):
-    r = tools.request_access(6, 1, "Needs read access for reporting")
-    assert r["status"] == "pending"
-    assert tools.revoke_access(1, 3, "Role change")["revoked"] is True
-    assert "error" in tools.revoke_access(1, 3, "Role change again")
+def test_create_and_list_my_requests(seeded):
+    out = tools.create_request("damaged_item", "The eggs were broken", 1001, actor_id=2, actor_role="customer")
+    assert out["status"] == "open"
+    mine = tools.list_my_requests(actor_id=2, actor_role="customer")["requests"]
+    assert out["request_id"] in [r["request_id"] for r in mine]
+    assert "error" in tools.create_request("missing_item", "not mine at all", 1003, actor_id=2, actor_role="customer")
 
 
-def test_schemas_reject_bad_args():
-    spec = TOOL_SPECS["request_access"].args_model
-    with pytest.raises(ValidationError):
-        spec.model_validate({"user_id": 1, "entitlement_id": 1, "justification": "short"})
-    with pytest.raises(ValidationError):
-        spec.model_validate({"user_id": 1, "entitlement_id": 1, "justification": "long enough text", "x": 1})
-    with pytest.raises(ValidationError):
-        TOOL_SPECS["lookup_user"].args_model.model_validate({"name_or_email": 5})
+def test_role_enforced_inside_tools_too(seeded):
+    for fn, args in [(tools.list_open_requests, {}), (tools.find_requests, {"customer_name": "Yash"}),
+                     (tools.low_stock, {}), (tools.resolve_request, {"request_id": 1, "resolution": "free money"})]:
+        assert "error" in fn(**args, actor_id=2, actor_role="customer")
+    assert "error" in tools.list_my_orders(actor_id=1, actor_role="admin")
 
 
-def test_tool_definitions_match_allowlist():
-    assert {d["name"] for d in llm_tool_definitions()} == set(ALLOWED_TOOLS) == set(tools.TOOL_FUNCS)
+def test_admin_sees_requests_without_personal_data(seeded):
+    d = tools.find_requests("Yash", actor_id=1, actor_role="admin")
+    assert [r["request_id"] for r in d["requests"]] == [1, 4]
+    assert not any(p in str(d) for p in PERSONAL)
+    allr = tools.list_open_requests(actor_id=1, actor_role="admin")
+    assert allr["open_total"] == 4 and not any(p in str(allr) for p in PERSONAL)
+    assert not any(p in str(tools.get_order_status(1001, actor_id=1, actor_role="admin")) for p in PERSONAL)
 
 
-def test_groq_message_conversion():
-    from app.agent.providers import GroqProvider
-
-    msgs = [{"role": "user", "content": "hi"},
-            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "lookup_user", "args": {"name_or_email": "x"}}]},
-            {"role": "tool", "tool_call_id": "c1", "name": "lookup_user", "content": "{}"}]
-    out = GroqProvider._convert("sys", msgs)
-    assert out[2]["tool_calls"][0]["function"]["arguments"] == '{"name_or_email": "x"}'
-    assert out[3] == {"role": "tool", "tool_call_id": "c1", "content": "{}"}
+def test_policy_search_has_citations(seeded):
+    res = tools.search_store_policies("how do refunds work for a damaged item")
+    assert res["results"] and res["results"][0]["title"]
+    assert tools.search_store_policies("zzzz qqqq xxxx")["results"] == []
