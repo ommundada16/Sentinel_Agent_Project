@@ -1,4 +1,4 @@
-"""SQLAlchemy models (spec 5.1)."""
+"""SQLAlchemy models for the FreshCart grocery store."""
 from datetime import UTC, datetime
 
 from pgvector.sqlalchemy import Vector
@@ -16,65 +16,63 @@ class Base(DeclarativeBase):
     pass
 
 
-class User(Base):
-    __tablename__ = "users"
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(100), index=True)
-    email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
-    department: Mapped[str] = mapped_column(String(100))
-    status: Mapped[str] = mapped_column(String(20), default="active")  # active | inactive
+class Account(Base):
+    """A login. role = customer | admin. Email/phone/address are PERSONAL data: only the account owner's
+    own screens ever read them; no chatbot tool selects these columns."""
 
-
-class AppUser(Base):
-    """A login account. Separate from `users` (the employees being governed): an account is LINKED
-    to the employee it belongs to, so the agent knows who is chatting."""
-
-    __tablename__ = "app_users"
+    __tablename__ = "accounts"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(50), unique=True, index=True)
-    display_name: Mapped[str] = mapped_column(String(100))
+    name: Mapped[str] = mapped_column(String(100), index=True)
     password_hash: Mapped[str] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(20))  # employee | approver | admin
-    employee_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    role: Mapped[str] = mapped_column(String(20))
+    email: Mapped[str] = mapped_column(String(200), default="")
+    phone: Mapped[str] = mapped_column(String(30), default="")
+    address: Mapped[str] = mapped_column(String(300), default="")
 
 
-class Role(Base):
-    __tablename__ = "roles"
+class Product(Base):
+    __tablename__ = "products"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(100), unique=True)
+    name: Mapped[str] = mapped_column(String(100), index=True)
+    category: Mapped[str] = mapped_column(String(50), index=True)
+    price_cents: Mapped[int] = mapped_column(Integer)
+    unit: Mapped[str] = mapped_column(String(30))
+    stock: Mapped[int] = mapped_column(Integer, default=0)
     description: Mapped[str] = mapped_column(String(300), default="")
 
 
-class Entitlement(Base):
-    __tablename__ = "entitlements"
+class Order(Base):
+    __tablename__ = "orders"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    app_name: Mapped[str] = mapped_column(String(100), index=True)
-    permission: Mapped[str] = mapped_column(String(100))
-    sensitivity: Mapped[str] = mapped_column(String(10))  # low | medium | high
-
-
-class UserRole(Base):
-    __tablename__ = "user_roles"
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"), primary_key=True, index=True)
-
-
-class RoleEntitlement(Base):
-    __tablename__ = "role_entitlements"
-    role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"), primary_key=True)
-    entitlement_id: Mapped[int] = mapped_column(ForeignKey("entitlements.id"), primary_key=True, index=True)
-
-
-class AccessRequest(Base):
-    __tablename__ = "access_requests"
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    entitlement_id: Mapped[int] = mapped_column(ForeignKey("entitlements.id"), index=True)
-    status: Mapped[str] = mapped_column(String(20))  # pending | approved | denied | revoked
-    requested_by: Mapped[str] = mapped_column(String(100), default="agent")
-    decided_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    justification: Mapped[str] = mapped_column(Text, default="")
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="placed")  # placed|packed|out_for_delivery|delivered|cancelled
+    total_cents: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    eta: Mapped[str] = mapped_column(String(50), default="")
+
+
+class OrderItem(Base):
+    __tablename__ = "order_items"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    qty: Mapped[int] = mapped_column(Integer)
+    price_cents: Mapped[int] = mapped_column(Integer)
+
+
+class SupportRequest(Base):
+    __tablename__ = "support_requests"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"), nullable=True)
+    category: Mapped[str] = mapped_column(String(30))  # missing_item|damaged_item|late_delivery|wrong_item|refund|other
+    description: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)  # open | resolved
+    resolution_note: Mapped[str] = mapped_column(Text, default="")
+    resolved_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AuditLog(Base):
@@ -84,7 +82,7 @@ class AuditLog(Base):
     session_id: Mapped[str] = mapped_column(String(64), index=True, default="")
     username: Mapped[str] = mapped_column(String(50), index=True, default="")
     actor: Mapped[str] = mapped_column(String(50))
-    action: Mapped[str] = mapped_column(String(50))
+    action: Mapped[str] = mapped_column(String(50), index=True)
     tool: Mapped[str | None] = mapped_column(String(50), nullable=True)
     args_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     result_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -108,7 +106,7 @@ class DocChunk(Base):
 
 
 class ChatSession(Base):
-    """Conversation state lives in the DB, not process memory => API stays stateless (5.7)."""
+    """Conversation state lives in the DB, not process memory => API stays stateless."""
 
     __tablename__ = "chat_sessions"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -118,14 +116,14 @@ class ChatSession(Base):
 
 
 class PendingApproval(Base):
+    """A write the chatbot wants to do that needs an explicit admin confirmation."""
+
     __tablename__ = "pending_approvals"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     tool_call_json: Mapped[dict] = mapped_column(JSON)  # {id, name, args}
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|approved|denied
     requested_by: Mapped[str] = mapped_column(String(50), default="")
-    summary: Mapped[str] = mapped_column(Text, default="")  # human-readable description for the approver
-    risk: Mapped[str] = mapped_column(String(10), default="low")
-    target_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summary: Mapped[str] = mapped_column(Text, default="")
     decided_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

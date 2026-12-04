@@ -18,7 +18,7 @@ from app.data import db
 from app.data import repository as repo
 
 TOKEN_TTL_SECONDS = 8 * 3600
-ROLES = ("employee", "approver", "admin")
+ROLES = ("customer", "admin")
 _RUNTIME_SECRET = secrets.token_hex(32)  # used when SECRET_KEY is not configured (tokens die on restart)
 _failed: dict[str, list[float]] = {}  # username -> recent failed-login timestamps (in-memory throttle)
 MAX_FAILS, FAIL_WINDOW = 5, 60
@@ -31,8 +31,7 @@ class Principal:
     username: str
     display_name: str
     role: str
-    employee_id: int
-    department: str
+    account_id: int
 
 
 # ---- passwords ---------------------------------------------------------------------
@@ -82,22 +81,22 @@ def authenticate(username: str, password: str) -> Principal | None:
     if len(recent) >= MAX_FAILS:  # WHY: slows password guessing
         raise HTTPException(429, "Too many failed attempts. Try again in a minute.")
     with db.session_scope() as s:
-        row = repo.get_app_user(s, key)
+        row = repo.get_account(s, key)
     # WHY verify even for unknown users: same response either way, no username enumeration.
     ok = verify_password(password, row["password_hash"] if row else hash_password("x"))
     if not (row and ok):
         _failed[key] = recent + [now]
         return None
     _failed.pop(key, None)
-    return Principal(row["username"], row["display_name"], row["role"], row["employee_id"], row["department"])
+    return Principal(row["username"], row["name"], row["role"], row["id"])
 
 
 def principal_for(username: str) -> Principal | None:
     with db.session_scope() as s:
-        row = repo.get_app_user(s, username)
+        row = repo.get_account(s, username)
     if not row:
         return None
-    return Principal(row["username"], row["display_name"], row["role"], row["employee_id"], row["department"])
+    return Principal(row["username"], row["name"], row["role"], row["id"])
 
 
 # ---- FastAPI dependencies ---------------------------------------------------------------

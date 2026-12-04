@@ -1,0 +1,2 @@
+Substitutions and Out of Stock Policy
+If an item is out of stock when the order is packed, the packer may replace it with a similar product of equal or better quality at the same price. The customer is never charged more for a substitution. If the customer does not want substitutions they can say so in a support request and the item will be refunded instead. Items that show low stock on the store page may sell out before packing. Stock is reserved at the moment the order is placed, so a placed order is guaranteed unless a quality check fails.

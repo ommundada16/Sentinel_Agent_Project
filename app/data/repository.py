@@ -1,111 +1,229 @@
-"""ALL database access lives here (spec 5.1).
+"""ALL database access lives here.
 
 WHY: one auditable place; SQLAlchemy parameterises every query (no SQL injection surface);
-every read is filtered + LIMITed so it works the same at 15 rows or 15M (spec 5.7).
+every read is filtered + LIMITed; and PRIVACY is enforced here with column whitelists:
+the admin-facing functions below can only ever return request id, category, order id, the issue text,
+status, date and the customer's FIRST NAME. Email, phone, address and payment data are simply never selected.
 """
 import math
+from datetime import UTC, datetime
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.data.models import (
-    AccessRequest,
-    AppUser,
+    Account,
     AuditLog,
     ChatSession,
     DocChunk,
-    Entitlement,
+    Order,
+    OrderItem,
     PendingApproval,
-    RoleEntitlement,
-    User,
-    UserRole,
+    Product,
+    SupportRequest,
 )
 
 MAX_ROWS = 50
+CATEGORIES = ("missing_item", "damaged_item", "late_delivery", "wrong_item", "refund", "other")
 
 
 def _row(obj, *fields):
     return {f: getattr(obj, f) for f in fields}
 
 
-USER_FIELDS = ("id", "name", "email", "department", "status")
-ENT_FIELDS = ("id", "app_name", "permission", "sensitivity")
+def _money(cents: int) -> str:
+    return f"${cents / 100:.2f}"
 
 
-# ---------- users / entitlements ----------
-def find_users(s: Session, name_or_email: str, limit: int = 5) -> tuple[list[dict], bool]:
-    q = name_or_email.strip().lower()
-    stmt = (
-        select(User)
-        .where(or_(func.lower(User.email) == q, func.lower(User.name).like(f"%{q}%")))
-        .order_by(User.id)
-        .limit(min(limit, MAX_ROWS) + 1)  # +1 to learn whether more rows exist
-    )
-    rows = list(s.scalars(stmt))
-    more = len(rows) > limit
-    return [_row(u, *USER_FIELDS) for u in rows[:limit]], more
+# ---------- accounts ----------
+def get_account(s: Session, username: str) -> dict | None:
+    a = s.scalar(select(Account).where(Account.username == username.strip().lower()))
+    return _row(a, "id", "username", "name", "password_hash", "role") if a else None
 
 
-def get_user(s: Session, user_id: int) -> dict | None:
-    u = s.get(User, user_id)
-    return _row(u, *USER_FIELDS) if u else None
+def list_accounts(s: Session) -> list[dict]:
+    return [_row(a, "username", "name", "role") for a in s.scalars(select(Account).order_by(Account.id))]
 
 
-def get_entitlement(s: Session, entitlement_id: int) -> dict | None:
-    e = s.get(Entitlement, entitlement_id)
-    return _row(e, *ENT_FIELDS) if e else None
+def get_profile(s: Session, account_id: int) -> dict | None:
+    """The owner's OWN profile only (used by the account page, never by chatbot tools)."""
+    a = s.get(Account, account_id)
+    return _row(a, "id", "username", "name", "email", "phone", "address", "role") if a else None
 
 
-def _revoked_ids(user_id: int):
-    return select(AccessRequest.entitlement_id).where(
-        and_(AccessRequest.user_id == user_id, AccessRequest.status == "revoked")
-    )
+def first_name(name: str) -> str:
+    return name.split()[0] if name.strip() else ""
 
 
-def list_entitlements_for_user(s: Session, user_id: int, limit: int = 20, offset: int = 0):
-    """Effective entitlements = via roles OR approved requests, minus revoked ones."""
-    via_roles = (
-        select(RoleEntitlement.entitlement_id)
-        .join(UserRole, UserRole.role_id == RoleEntitlement.role_id)
-        .where(UserRole.user_id == user_id)
-    )
-    via_requests = select(AccessRequest.entitlement_id).where(
-        and_(AccessRequest.user_id == user_id, AccessRequest.status == "approved")
-    )
-    stmt = (
-        select(Entitlement)
-        .where(Entitlement.id.in_(via_roles.union(via_requests)), Entitlement.id.not_in(_revoked_ids(user_id)))
-        .order_by(Entitlement.id)
-        .limit(min(limit, MAX_ROWS) + 1)
-        .offset(offset)
-    )
-    rows = list(s.scalars(stmt))
-    more = len(rows) > limit
-    return [_row(e, *ENT_FIELDS) for e in rows[:limit]], more
+# ---------- products ----------
+PRODUCT_FIELDS = ("id", "name", "category", "price_cents", "unit", "stock", "description")
 
 
-def user_has_entitlement(s: Session, user_id: int, entitlement_id: int) -> bool:
-    items, _ = list_entitlements_for_user(s, user_id, limit=MAX_ROWS)
-    return any(e["id"] == entitlement_id for e in items)
+def _product(p: Product) -> dict:
+    return {**_row(p, *PRODUCT_FIELDS), "price": _money(p.price_cents)}
 
 
-# ---------- writes ----------
-def create_access_request(s: Session, user_id: int, entitlement_id: int, justification: str,
-                          requested_by: str = "agent") -> dict:
-    r = AccessRequest(user_id=user_id, entitlement_id=entitlement_id, status="pending",
-                      requested_by=requested_by, justification=justification)
+def search_products(s: Session, query: str = "", category: str = "", limit: int = 10) -> tuple[list[dict], bool]:
+    stmt = select(Product).order_by(Product.category, Product.name)
+    q = query.strip().lower()
+    if q:
+        stmt = stmt.where(func.lower(Product.name).like(f"%{q}%") | func.lower(Product.description).like(f"%{q}%"))
+    if category.strip():
+        stmt = stmt.where(func.lower(Product.category) == category.strip().lower())
+    rows = list(s.scalars(stmt.limit(min(limit, MAX_ROWS) + 1)))
+    return [_product(p) for p in rows[:limit]], len(rows) > limit
+
+
+def get_product(s: Session, product_id: int) -> dict | None:
+    p = s.get(Product, product_id)
+    return _product(p) if p else None
+
+
+def low_stock(s: Session, threshold: int = 10, limit: int = 20) -> list[dict]:
+    stmt = select(Product).where(Product.stock <= threshold).order_by(Product.stock, Product.name).limit(
+        min(limit, MAX_ROWS))
+    return [{"id": p.id, "name": p.name, "stock": p.stock, "unit": p.unit} for p in s.scalars(stmt)]
+
+
+# ---------- orders ----------
+class OrderError(ValueError):
+    pass
+
+
+def place_order(s: Session, account_id: int, items: list[dict]) -> dict:
+    """Prices come from the DB, never from the client. Stock is decremented with a guarded UPDATE
+    so two shoppers cannot both buy the last unit."""
+    if not items:
+        raise OrderError("Your cart is empty.")
+    merged: dict[int, int] = {}
+    for it in items:
+        qty = int(it["qty"])
+        if qty < 1 or qty > 20:
+            raise OrderError("Quantity must be between 1 and 20.")
+        merged[int(it["product_id"])] = merged.get(int(it["product_id"]), 0) + qty
+    if len(merged) > 40:
+        raise OrderError("Too many different items in one order.")
+    order = Order(account_id=account_id, status="placed", total_cents=0, eta="Tomorrow, 9am-1pm")
+    s.add(order)
+    s.flush()
+    total = 0
+    for pid, qty in merged.items():
+        p = s.get(Product, pid)
+        if not p:
+            raise OrderError(f"Product {pid} does not exist.")
+        res = s.execute(update(Product).where(Product.id == pid, Product.stock >= qty).values(stock=Product.stock - qty))
+        if res.rowcount != 1:
+            raise OrderError(f"Sorry, only {p.stock} of {p.name} left in stock.")
+        s.add(OrderItem(order_id=order.id, product_id=pid, qty=qty, price_cents=p.price_cents))
+        total += p.price_cents * qty
+    order.total_cents = total
+    s.flush()
+    return {"order_id": order.id, "total": _money(total), "status": order.status, "eta": order.eta}
+
+
+def _order_items(s: Session, order_id: int) -> list[dict]:
+    stmt = (select(OrderItem, Product.name).join(Product, Product.id == OrderItem.product_id)
+            .where(OrderItem.order_id == order_id).order_by(OrderItem.id))
+    return [{"product": n, "qty": i.qty, "price": _money(i.price_cents)} for i, n in s.execute(stmt)]
+
+
+def _order(s: Session, o: Order) -> dict:
+    return {"order_id": o.id, "status": o.status, "total": _money(o.total_cents), "eta": o.eta,
+            "placed_on": o.created_at.date().isoformat(), "items": _order_items(s, o.id)}
+
+
+def list_orders(s: Session, account_id: int, limit: int = 5) -> list[dict]:
+    """Only the given account's orders (callers pass the verified actor, never an LLM-supplied id)."""
+    stmt = select(Order).where(Order.account_id == account_id).order_by(Order.id.desc()).limit(min(limit, MAX_ROWS))
+    return [_order(s, o) for o in s.scalars(stmt)]
+
+
+def get_order(s: Session, order_id: int, account_id: int | None) -> dict | None:
+    """account_id=None is the admin view: status only, no items or customer details beyond status/eta/total."""
+    o = s.get(Order, order_id)
+    if not o or (account_id is not None and o.account_id != account_id):
+        return None
+    if account_id is None:
+        return {"order_id": o.id, "status": o.status, "eta": o.eta, "placed_on": o.created_at.date().isoformat()}
+    return _order(s, o)
+
+
+def set_order_status(s: Session, order_id: int, status: str) -> bool:
+    return s.execute(update(Order).where(Order.id == order_id).values(status=status)).rowcount == 1
+
+
+# ---------- support requests ----------
+def create_request(s: Session, account_id: int, category: str, description: str, order_id: int | None) -> dict:
+    if category not in CATEGORIES:
+        category = "other"
+    if order_id is not None:
+        o = s.get(Order, order_id)
+        if not o or o.account_id != account_id:  # you can only raise a request about YOUR order
+            raise OrderError("That order is not on your account.")
+    r = SupportRequest(account_id=account_id, order_id=order_id, category=category,
+                       description=description.strip()[:1000], status="open")
     s.add(r)
     s.flush()
-    return {"request_id": r.id, "status": r.status}
+    return {"request_id": r.id, "status": r.status, "category": r.category}
 
 
-def revoke_entitlement(s: Session, user_id: int, entitlement_id: int, reason: str,
-                       decided_by: str = "human-approver") -> dict:
-    # WHY a 'revoked' row instead of deleting role links: role membership is shared by many users.
-    s.add(AccessRequest(user_id=user_id, entitlement_id=entitlement_id, status="revoked",
-                        requested_by="agent", decided_by=decided_by, justification=reason))
-    s.flush()
-    return {"revoked": True, "user_id": user_id, "entitlement_id": entitlement_id}
+def _my_request(r: SupportRequest) -> dict:
+    return {"request_id": r.id, "category": r.category, "order_id": r.order_id, "description": r.description,
+            "status": r.status, "resolution": r.resolution_note, "created": r.created_at.date().isoformat()}
+
+
+def list_my_requests(s: Session, account_id: int, limit: int = 10) -> list[dict]:
+    stmt = (select(SupportRequest).where(SupportRequest.account_id == account_id)
+            .order_by(SupportRequest.id.desc()).limit(min(limit, MAX_ROWS)))
+    return [_my_request(r) for r in s.scalars(stmt)]
+
+
+# Admin view: WHITELISTED columns only. Joined to the account solely for the first name.
+def _admin_request(r: SupportRequest, customer_name: str) -> dict:
+    return {"request_id": r.id, "customer": first_name(customer_name), "category": r.category,
+            "order_id": r.order_id, "issue": r.description, "status": r.status,
+            "created": r.created_at.date().isoformat()}
+
+
+def _admin_requests(s: Session, status: str | None, name: str | None, limit: int, offset: int):
+    stmt = (select(SupportRequest, Account.name).join(Account, Account.id == SupportRequest.account_id)
+            .order_by(SupportRequest.id).limit(min(limit, MAX_ROWS) + 1).offset(offset))
+    if status:
+        stmt = stmt.where(SupportRequest.status == status)
+    if name:
+        n = name.strip().lower()
+        stmt = stmt.where(func.lower(Account.name).like(f"%{n}%"))
+    rows = list(s.execute(stmt))
+    return [_admin_request(r, n) for r, n in rows[:limit]], len(rows) > limit
+
+
+def list_open_requests(s: Session, limit: int = 10, offset: int = 0) -> tuple[list[dict], bool]:
+    return _admin_requests(s, "open", None, limit, offset)
+
+
+def find_requests(s: Session, customer_name: str, limit: int = 10) -> tuple[list[dict], bool]:
+    return _admin_requests(s, None, customer_name, limit, 0)
+
+
+def get_request(s: Session, request_id: int) -> dict | None:
+    row = s.execute(select(SupportRequest, Account.name).join(Account, Account.id == SupportRequest.account_id)
+                    .where(SupportRequest.id == request_id)).first()
+    return _admin_request(*row) if row else None
+
+
+def count_open_requests(s: Session) -> int:
+    return s.scalar(select(func.count()).select_from(SupportRequest).where(SupportRequest.status == "open")) or 0
+
+
+def resolve_request(s: Session, request_id: int, note: str, resolved_by: str) -> dict | None:
+    """Guarded UPDATE: only an open request can be resolved, and only once."""
+    res = s.execute(update(SupportRequest)
+                    .where(SupportRequest.id == request_id, SupportRequest.status == "open")
+                    .values(status="resolved", resolution_note=note.strip()[:500], resolved_by=resolved_by,
+                            resolved_at=datetime.now(UTC)))
+    if res.rowcount != 1:
+        return None
+    return {"request_id": request_id, "status": "resolved"}
 
 
 # ---------- vector search ----------
@@ -142,22 +260,7 @@ def clear_doc_chunks(s: Session) -> None:
     s.execute(delete(DocChunk))
 
 
-# ---------- accounts ----------
-def get_app_user(s: Session, username: str) -> dict | None:
-    u = s.scalar(select(AppUser).where(AppUser.username == username.strip().lower()))
-    if not u:
-        return None
-    emp = s.get(User, u.employee_id)
-    return {**_row(u, "id", "username", "display_name", "password_hash", "role", "employee_id"),
-            "department": emp.department if emp else ""}
-
-
-def list_app_users(s: Session) -> list[dict]:
-    return [{"username": u.username, "display_name": u.display_name, "role": u.role}
-            for u in s.scalars(select(AppUser).order_by(AppUser.id))]
-
-
-# ---------- sessions / approvals / audit ----------
+# ---------- sessions / confirmations / audit ----------
 def load_messages(s: Session, session_id: str) -> list[dict]:
     row = s.get(ChatSession, session_id)
     return list(row.messages_json) if row else []
@@ -177,17 +280,14 @@ def save_messages(s: Session, session_id: str, messages: list[dict], username: s
 
 
 def create_pending_approval(s: Session, approval_id: str, session_id: str, tool_call: dict,
-                            requested_by: str = "", summary: str = "", risk: str = "low",
-                            target_user_id: int | None = None) -> None:
+                            requested_by: str = "", summary: str = "") -> None:
     s.add(PendingApproval(id=approval_id, session_id=session_id, tool_call_json=tool_call,
-                          requested_by=requested_by, summary=summary, risk=risk,
-                          target_user_id=target_user_id))
+                          requested_by=requested_by, summary=summary))
 
 
 def _pending_dict(p: PendingApproval) -> dict:
     return {"id": p.id, "session_id": p.session_id, "tool_call": p.tool_call_json, "status": p.status,
-            "requested_by": p.requested_by, "summary": p.summary, "risk": p.risk,
-            "target_user_id": p.target_user_id, "created_at": p.created_at.isoformat()}
+            "requested_by": p.requested_by, "summary": p.summary, "created_at": p.created_at.isoformat()}
 
 
 def peek_pending(s: Session, approval_id: str) -> dict | None:
@@ -195,9 +295,11 @@ def peek_pending(s: Session, approval_id: str) -> dict | None:
     return _pending_dict(p) if p else None
 
 
-def list_pending(s: Session, limit: int = 50) -> list[dict]:
+def list_pending(s: Session, requested_by: str | None = None, limit: int = 50) -> list[dict]:
     stmt = (select(PendingApproval).where(PendingApproval.status == "pending")
             .order_by(PendingApproval.created_at).limit(min(limit, MAX_ROWS)))
+    if requested_by:
+        stmt = stmt.where(PendingApproval.requested_by == requested_by)
     return [_pending_dict(p) for p in s.scalars(stmt)]
 
 
@@ -209,7 +311,7 @@ def open_approval_for_session(s: Session, session_id: str) -> str | None:
 
 def resolve_pending_approval(s: Session, approval_id: str, new_status: str, decided_by: str = "") -> dict | None:
     """Atomically flip pending -> approved/denied. WHY a conditional UPDATE: two concurrent
-    approvals of the same request cannot both win, so a write never runs twice."""
+    confirmations of the same action cannot both win, so a write never runs twice."""
     res = s.execute(update(PendingApproval)
                     .where(PendingApproval.id == approval_id, PendingApproval.status == "pending")
                     .values(status=new_status, decided_by=decided_by))
@@ -223,14 +325,22 @@ def add_audit(s: Session, **fields) -> None:
 
 
 def list_audit(s: Session, session_id: str | None = None, limit: int = 100,
-               username: str | None = None) -> list[dict]:
+               username: str | None = None, action: str | None = None) -> list[dict]:
     stmt = select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 500))
     if session_id:
         stmt = stmt.where(AuditLog.session_id == session_id)
     if username:
         stmt = stmt.where(AuditLog.username == username)
+    if action:
+        stmt = stmt.where(AuditLog.action == action)
     return [
         {**_row(a, "id", "session_id", "username", "actor", "action", "tool", "args_json", "result_json",
                 "approval_status", "latency_ms", "tokens", "cost_usd", "notes"), "ts": a.ts.isoformat()}
         for a in s.scalars(stmt)
     ]
+
+
+def count_recent_flags(s: Session, username: str, since: datetime) -> int:
+    stmt = select(func.count()).select_from(AuditLog).where(
+        AuditLog.username == username, AuditLog.action == "malicious_blocked", AuditLog.ts >= since)
+    return s.scalar(stmt) or 0
