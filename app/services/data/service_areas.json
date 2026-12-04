@@ -1,0 +1,7 @@
+{
+  "400001": {"area": "Fort", "city": "Mumbai", "slots": ["7am-9am", "9am-1pm", "1pm-5pm", "5pm-9pm"]},
+  "400050": {"area": "Bandra West", "city": "Mumbai", "slots": ["9am-1pm", "1pm-5pm", "5pm-9pm"]},
+  "110001": {"area": "Connaught Place", "city": "New Delhi", "slots": ["7am-9am", "9am-1pm", "1pm-5pm"]},
+  "560001": {"area": "MG Road", "city": "Bengaluru", "slots": ["9am-1pm", "1pm-5pm", "5pm-9pm"]},
+  "411001": {"area": "Camp", "city": "Pune", "slots": ["9am-1pm", "5pm-9pm"]}
+}

@@ -229,6 +229,24 @@ class DemoLLM:
                                              f"({r['category'].replace('_', ' ')}): {r['issue']}" for r in rs))
             return said("I can list open requests, find requests by customer name, resolve a request, or show low stock.")
 
+        pin = re.search(r"\b(\d{6})\b", text)
+        if pin and "check_delivery_area" in names:
+            if "check_delivery_area" not in res:
+                return call("check_delivery_area", {"pincode": pin.group(1)})
+            d = res["check_delivery_area"]
+            return said(f"Yes, we deliver to {d['area']}, {d['city']}. Slots: {', '.join(d['slots'])}." if d.get("serviceable")
+                        else "Sorry, we do not deliver to that pincode yet.")
+        if any(w in q for w in ("calorie", "nutrition", "protein", "carb", "healthy")) and "get_nutrition" in names:
+            from app.services.nutrition import _facts
+
+            item = next((n for n in _facts() if n.lower().rstrip("s") in q), "")
+            if not item:
+                return said("Tell me which product, for example: calories in bananas.")
+            if "get_nutrition" not in res:
+                return call("get_nutrition", {"product": item})
+            d = res["get_nutrition"]
+            return said(d.get("error") or f"{d['product']} per 100 g: {d['calories']} kcal, {d['protein_g']} g protein, "
+                        f"{d['carbs_g']} g carbs, {d['fat_g']} g fat. {d['storage']}")
         if any(w in q for w in ("polic", "refund", "deliver", "return", "fresh", "substitut", "privacy")) and "?" in q \
                 and "my" not in q.split():
             if "search_store_policies" not in res:

@@ -7,6 +7,7 @@ minimal-field repository views, so personal data is not reachable from here at a
 from app.agent.embeddings import get_embedder
 from app.data import db
 from app.data import repository as repo
+from app.services import logistics, nutrition
 
 RELEVANCE_FLOOR = 0.15  # below this the docs don't really answer the question
 
@@ -101,7 +102,20 @@ def low_stock(actor_id: int = 0, actor_role: str = "") -> dict:
         return {"low_stock": repo.low_stock(s)}
 
 
+def check_delivery_area(pincode: str, actor_id: int = 0, actor_role: str = "") -> dict:
+    if (err := _need(actor_role, "customer")):
+        return err
+    return logistics.check_pincode(pincode)
+
+
+def get_nutrition(product: str, actor_id: int = 0, actor_role: str = "") -> dict:
+    if (err := _need(actor_role, "customer")):
+        return err
+    return nutrition.lookup(product)
+
+
 TOOL_FUNCS = {f.__name__: f for f in [
+    check_delivery_area, get_nutrition,
     search_products, search_store_policies, list_my_orders, get_order_status, create_request,
     list_my_requests, list_open_requests, find_requests, get_request, resolve_request, low_stock,
 ]}

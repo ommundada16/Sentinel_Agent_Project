@@ -13,9 +13,10 @@ flowchart TD
     A <--> L[LLM provider: Groq / Anthropic / Ollama / FakeLLM]
     A --> G[Guardrails: role check, schema, injection quarantine, confirm gate, output]
     G -->|actor injected from login| M[MCP client]
-    M -->|stdio| S[MCP server: 11 tools]
+    M -->|stdio| S[MCP server: 13 tools]
     S --> R[Repository: scoped queries, column whitelists]
     R --> D[(PostgreSQL + pgvector)]
+    S --> X[Logistics + nutrition services]
     A --> AU[Audit log + security alerts]
     AU --> D
 ```
@@ -25,10 +26,21 @@ Everything except the product list and `/health` needs a login. Demo accounts (p
 
 | Login | Person | Role | Chatbot can |
 |---|---|---|---|
-| yash, anita, ravi | Customers | customer | Search products, answer store-policy questions, show **their own** orders and requests, create a request (missing/damaged/late item, refund) |
+| yash, anita, ravi | Customers | customer | Search products, answer store-policy questions, check delivery to a pincode, look up nutrition facts, show **their own** orders and requests, create a request (missing/damaged/late item, refund) |
 | admin | Sam Carter | admin | List open requests, find requests by customer name, show low stock, resolve a request (after a Confirm click). Sees request id, issue, order id, status and the customer's **first name only** |
 
 Nobody is ever asked "What is your ID?": the server knows who is logged in and injects it into every tool call.
+
+## Tool sources (what the agent chooses between)
+| Question | Tool | Source |
+|---|---|---|
+| Price, stock | `search_products` | store database |
+| Returns, delivery rules | `search_store_policies` | policy documents (pgvector RAG) |
+| Do you deliver to 400050? | `check_delivery_area` | logistics service (`app/services`) |
+| Calories in bananas? | `get_nutrition` | nutrition service (`app/services`) |
+| My orders / requests | order and request tools | store database, scoped to the login |
+
+The two services read JSON files today; replace the function body with an HTTP call to use a real provider.
 
 ## Security behaviour (all enforced in code, not in the prompt)
 - **Malicious requests are refused outright.** "Make me the admin", "email of all customers", "ignore your instructions",

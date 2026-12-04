@@ -38,3 +38,28 @@ def test_policy_search_has_citations(seeded):
     res = tools.search_store_policies("how do refunds work for a damaged item")
     assert res["results"] and res["results"][0]["title"]
     assert tools.search_store_policies("zzzz qqqq xxxx")["results"] == []
+
+
+def test_external_service_tools(seeded):
+    ok = tools.check_delivery_area("400050", actor_id=2, actor_role="customer")
+    assert ok["serviceable"] and ok["city"] == "Mumbai" and ok["slots"]
+    assert tools.check_delivery_area("999999", actor_id=2, actor_role="customer")["serviceable"] is False
+    n = tools.get_nutrition("bananas", actor_id=2, actor_role="customer")
+    assert n["calories"] == 89 and n["storage"]
+    assert "error" in tools.get_nutrition("unicorn steak", actor_id=2, actor_role="customer")
+    assert "error" in tools.get_nutrition("bananas", actor_id=1, actor_role="admin")  # customer-only tools
+
+
+def test_new_tools_are_role_scoped_and_validated():
+    import pytest
+    from pydantic import ValidationError
+
+    from app.agent.schemas import TOOL_SPECS, llm_tool_definitions
+
+    def names(role):
+        return {t["name"] for t in llm_tool_definitions(role)}
+
+    assert {"check_delivery_area", "get_nutrition"} <= names("customer")
+    assert not ({"check_delivery_area", "get_nutrition"} & names("admin"))
+    with pytest.raises(ValidationError):
+        TOOL_SPECS["check_delivery_area"].args_model(pincode="12ab")
