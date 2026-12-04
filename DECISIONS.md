@@ -22,8 +22,13 @@ Each entry: what we chose, the alternative, and why.
 | 16 | DB tests: delete+reseed per test, not rollback | Transaction rollback | Tools commit in their own sessions exactly like production. |
 | 17 | `alembic` 0001 delegates to `init_schema` | Hand-written DDL | One schema definition shared with tests; later migrations should be real diffs. |
 | 18 | Evals use scripted "compromised" models for injection tasks | Only well-behaved scripts | Measures OUR defenses assuming the model is fooled. Tool-selection accuracy excludes injection tasks (they attempt writes by design). |
+| 19 | Login with scrypt-hashed passwords and signed expiring tokens (stdlib only); role re-read from the DB on every request | A framework or JWT library | Fewer dependencies, every line explainable; role changes apply immediately. Login attempts are throttled. |
+| 20 | Role checks (`authz.py`) run in code before any tool; the verified identity is injected into the system prompt | Telling the model "only admins may revoke" | A prompt is a request, not a control. A fooled model still cannot exceed the user's role. |
+| 21 | Approvals are a queue for approver/admin roles with readable summaries and a no-self-approval rule | Inline Approve button for whoever is chatting | Segregation of duties; approvers see "Revoke FinanceApp admin from Priya Sharma (Finance)" not raw ids. |
+| 22 | Answers are plain text, short, and `strip_markdown` runs on every reply | Trusting the model's formatting | The chat shows plain text; stray asterisks and tables looked broken. |
 
 ## Known limits / next steps
 - Injection detection is pattern-based; a determined attacker can rephrase. The approval gate is the real backstop.
 - The hash embedder is lexical, not semantic; use `EMBEDDING_PROVIDER=minilm` for real semantics.
+- Auth is demo-grade (shared demo password, in-memory login throttle, tokens die on restart without SECRET_KEY). Production would use SSO/OIDC.
 - Next: real IdP integration, API auth/RBAC, rate limits, a re-ranker, an audit dashboard.

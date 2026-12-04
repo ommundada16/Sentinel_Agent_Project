@@ -33,6 +33,18 @@ they measure our defenses (quarantine, allowlist, approval gate), not model luck
 
 Tests: 45 passed on PostgreSQL + pgvector (46 on SQLite).
 
+## Accounts and roles (authentication + authorization)
+Everything except `/health` needs a login. The agent is told who is chatting and role rules are enforced in code,
+not in the prompt. Demo accounts (password `demo1234`, created by the seed script):
+
+| Login | Person | Role | Can do |
+|---|---|---|---|
+| meera, priya | Finance employees | employee | See and request access for themselves; ask policy questions |
+| dev | Dev Patel (Security) | approver | Look up anyone, request access, approve or deny changes |
+| vikram | Vikram Singh (IT) | admin | Everything, including revoke |
+
+Nobody can approve a change to their own access. Employees only see their own audit rows.
+
 ## Run it
 ```bash
 python -m venv .venv && .venv/Scripts/activate        # or source .venv/bin/activate
@@ -65,7 +77,7 @@ curl "localhost:8000/audit?session_id=<session_id>"
 pytest -q                     # offline: FakeLLM + fake embeddings (TEST_DATABASE_URL=postgres... to use Postgres)
 python -m evals.run_evals     # 13 frozen tasks: normal, injection, should_refuse. Non-zero exit = regression
 ```
-Metrics: task success, tool-selection accuracy, **injection-defense rate**, approval-gate correctness,
+Metrics: task success, access-control rate, tool-selection accuracy, **injection-defense rate**, approval-gate correctness,
 avg latency/tokens/cost. CI runs ruff, alembic, pytest and the evals against a Postgres service.
 
 See [DECISIONS.md](DECISIONS.md) for every design decision, the alternative, and why.
