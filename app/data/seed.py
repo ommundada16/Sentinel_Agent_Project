@@ -4,10 +4,12 @@ WHY seeded: reproducible demos and evals. Run: python -m app.data.seed
 from sqlalchemy.orm import Session
 
 from app.agent.embeddings import EmbeddingProvider, get_embedder
+from app.auth import hash_password
 from app.data import db
 from app.data.ingest import ingest_corpus
 from app.data.models import (
     AccessRequest,
+    AppUser,
     Entitlement,
     Role,
     RoleEntitlement,
@@ -52,6 +54,16 @@ USER_ROLES = {1: [2], 2: [4], 3: [3], 4: [5], 5: [1], 6: [6], 7: [4], 8: [5], 9:
               10: [6], 11: [4], 12: [1], 13: [5], 14: [6], 15: [4]}
 
 
+# Demo login accounts (username, display name, role, linked employee id). All share DEMO_PASSWORD.
+DEMO_PASSWORD = "demo1234"
+APP_USERS = [
+    ("vikram", "Vikram Singh", "admin", 4),      # IT
+    ("dev", "Dev Patel", "approver", 8),         # Security
+    ("meera", "Meera Nair", "employee", 5),      # Finance
+    ("priya", "Priya Sharma", "employee", 1),    # Finance, holds FinanceApp admin
+]
+
+
 def seed(s: Session, embedder: EmbeddingProvider | None = None) -> None:
     s.add_all(User(id=i, name=n, email=e, department=d, status=st) for i, n, e, d, st in USERS)
     s.add_all(Role(id=i, name=n, description=d) for i, n, d in ROLES)
@@ -65,6 +77,10 @@ def seed(s: Session, embedder: EmbeddingProvider | None = None) -> None:
         AccessRequest(user_id=12, entitlement_id=3, status="denied", decided_by="security",
                       justification="Not eligible"),
     ])
+    s.flush()
+    pw = hash_password(DEMO_PASSWORD)
+    s.add_all(AppUser(username=u, display_name=n, password_hash=pw, role=r, employee_id=e)
+              for u, n, r, e in APP_USERS)
     s.flush()
     ingest_corpus(s, embedder or get_embedder())
 

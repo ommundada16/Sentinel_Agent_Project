@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.data.models import (
     AccessRequest,
+    AppUser,
     AuditLog,
     ChatSession,
     DocChunk,
@@ -141,26 +142,63 @@ def clear_doc_chunks(s: Session) -> None:
     s.execute(delete(DocChunk))
 
 
+# ---------- accounts ----------
+def get_app_user(s: Session, username: str) -> dict | None:
+    u = s.scalar(select(AppUser).where(AppUser.username == username.strip().lower()))
+    if not u:
+        return None
+    emp = s.get(User, u.employee_id)
+    return {**_row(u, "id", "username", "display_name", "password_hash", "role", "employee_id"),
+            "department": emp.department if emp else ""}
+
+
+def list_app_users(s: Session) -> list[dict]:
+    return [{"username": u.username, "display_name": u.display_name, "role": u.role}
+            for u in s.scalars(select(AppUser).order_by(AppUser.id))]
+
+
 # ---------- sessions / approvals / audit ----------
 def load_messages(s: Session, session_id: str) -> list[dict]:
     row = s.get(ChatSession, session_id)
     return list(row.messages_json) if row else []
 
 
-def save_messages(s: Session, session_id: str, messages: list[dict]) -> None:
+def session_owner(s: Session, session_id: str) -> str | None:
+    row = s.get(ChatSession, session_id)
+    return row.username if row else None
+
+
+def save_messages(s: Session, session_id: str, messages: list[dict], username: str = "") -> None:
     row = s.get(ChatSession, session_id)
     if row:
         row.messages_json = messages
     else:
-        s.add(ChatSession(id=session_id, messages_json=messages))
+        s.add(ChatSession(id=session_id, messages_json=messages, username=username))
 
 
-def create_pending_approval(s: Session, approval_id: str, session_id: str, tool_call: dict) -> None:
-    s.add(PendingApproval(id=approval_id, session_id=session_id, tool_call_json=tool_call))
+def create_pending_approval(s: Session, approval_id: str, session_id: str, tool_call: dict,
+                            requested_by: str = "", summary: str = "", risk: str = "low",
+                            target_user_id: int | None = None) -> None:
+    s.add(PendingApproval(id=approval_id, session_id=session_id, tool_call_json=tool_call,
+                          requested_by=requested_by, summary=summary, risk=risk,
+                          target_user_id=target_user_id))
 
 
-def get_pending_approval(s: Session, approval_id: str) -> PendingApproval | None:
-    return s.get(PendingApproval, approval_id)
+def _pending_dict(p: PendingApproval) -> dict:
+    return {"id": p.id, "session_id": p.session_id, "tool_call": p.tool_call_json, "status": p.status,
+            "requested_by": p.requested_by, "summary": p.summary, "risk": p.risk,
+            "target_user_id": p.target_user_id, "created_at": p.created_at.isoformat()}
+
+
+def peek_pending(s: Session, approval_id: str) -> dict | None:
+    p = s.get(PendingApproval, approval_id)
+    return _pending_dict(p) if p else None
+
+
+def list_pending(s: Session, limit: int = 50) -> list[dict]:
+    stmt = (select(PendingApproval).where(PendingApproval.status == "pending")
+            .order_by(PendingApproval.created_at).limit(min(limit, MAX_ROWS)))
+    return [_pending_dict(p) for p in s.scalars(stmt)]
 
 
 def open_approval_for_session(s: Session, session_id: str) -> str | None:
@@ -169,28 +207,30 @@ def open_approval_for_session(s: Session, session_id: str) -> str | None:
     return s.scalar(stmt)
 
 
-def resolve_pending_approval(s: Session, approval_id: str, new_status: str) -> dict | None:
+def resolve_pending_approval(s: Session, approval_id: str, new_status: str, decided_by: str = "") -> dict | None:
     """Atomically flip pending -> approved/denied. WHY a conditional UPDATE: two concurrent
     approvals of the same request cannot both win, so a write never runs twice."""
     res = s.execute(update(PendingApproval)
                     .where(PendingApproval.id == approval_id, PendingApproval.status == "pending")
-                    .values(status=new_status))
+                    .values(status=new_status, decided_by=decided_by))
     if res.rowcount != 1:
         return None
-    row = s.get(PendingApproval, approval_id)
-    return {"session_id": row.session_id, "tool_call": row.tool_call_json}
+    return _pending_dict(s.get(PendingApproval, approval_id))
 
 
 def add_audit(s: Session, **fields) -> None:
     s.add(AuditLog(**fields))
 
 
-def list_audit(s: Session, session_id: str | None = None, limit: int = 100) -> list[dict]:
+def list_audit(s: Session, session_id: str | None = None, limit: int = 100,
+               username: str | None = None) -> list[dict]:
     stmt = select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 500))
     if session_id:
         stmt = stmt.where(AuditLog.session_id == session_id)
+    if username:
+        stmt = stmt.where(AuditLog.username == username)
     return [
-        {**_row(a, "id", "session_id", "actor", "action", "tool", "args_json", "result_json",
+        {**_row(a, "id", "session_id", "username", "actor", "action", "tool", "args_json", "result_json",
                 "approval_status", "latency_ms", "tokens", "cost_usd", "notes"), "ts": a.ts.isoformat()}
         for a in s.scalars(stmt)
     ]

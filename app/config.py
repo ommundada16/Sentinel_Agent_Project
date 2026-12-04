@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     embedding_provider: str = "hash"
     tool_transport: str = "mcp"
     max_steps: int = 8
+    # Signs login tokens. Empty => a random per-process key (everyone is logged out on restart).
+    secret_key: str = ""
     # Rough USD per 1M tokens, only for the audit-log cost estimate.
     price_in_per_m: float = 3.0
     price_out_per_m: float = 15.0

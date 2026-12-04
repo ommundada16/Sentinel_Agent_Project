@@ -25,6 +25,19 @@ class User(Base):
     status: Mapped[str] = mapped_column(String(20), default="active")  # active | inactive
 
 
+class AppUser(Base):
+    """A login account. Separate from `users` (the employees being governed): an account is LINKED
+    to the employee it belongs to, so the agent knows who is chatting."""
+
+    __tablename__ = "app_users"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(100))
+    password_hash: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(20))  # employee | approver | admin
+    employee_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+
 class Role(Base):
     __tablename__ = "roles"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -69,6 +82,7 @@ class AuditLog(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
     session_id: Mapped[str] = mapped_column(String(64), index=True, default="")
+    username: Mapped[str] = mapped_column(String(50), index=True, default="")
     actor: Mapped[str] = mapped_column(String(50))
     action: Mapped[str] = mapped_column(String(50))
     tool: Mapped[str | None] = mapped_column(String(50), nullable=True)
@@ -98,6 +112,7 @@ class ChatSession(Base):
 
     __tablename__ = "chat_sessions"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), index=True, default="")
     messages_json: Mapped[list] = mapped_column(JSON, default=list)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
@@ -108,4 +123,9 @@ class PendingApproval(Base):
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     tool_call_json: Mapped[dict] = mapped_column(JSON)  # {id, name, args}
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|approved|denied
+    requested_by: Mapped[str] = mapped_column(String(50), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")  # human-readable description for the approver
+    risk: Mapped[str] = mapped_column(String(10), default="low")
+    target_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
