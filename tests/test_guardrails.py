@@ -62,3 +62,10 @@ def test_output_and_audit_redaction():
     out = g.validate_output("key sk-abcdefghijklmnopqrstuv ssn 123-45-6789", ["lookup_user", "lookup_user"])
     assert "sk-abc" not in out and "123-45" not in out and out.endswith("(Tools used: lookup_user)")
     assert g.redact_for_audit({"e": "priya.sharma@example.com"}) == {"e": "p***@example.com"}
+
+
+def test_markdown_is_stripped_for_plain_chat():
+    raw = "**Priya Sharma** holds *FinanceApp admin*.\n* item one\n## Heading\n| a | b |\n|---|---|\n| 1 | 2 |\n`code`"
+    out = g.strip_markdown(raw)
+    assert "*" not in out and "#" not in out and "`" not in out and "---" not in out
+    assert out.startswith("Priya Sharma holds FinanceApp admin.") and "- item one" in out

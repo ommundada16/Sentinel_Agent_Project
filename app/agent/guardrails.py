@@ -108,8 +108,28 @@ def redact_secrets(text: str) -> str:
     return text
 
 
+def strip_markdown(text: str) -> str:
+    """WHY: the chat window shows plain text; stray ** / # / | / backticks look broken."""
+    out = []
+    for line in text.splitlines():
+        s = line.strip()
+        if re.fullmatch(r"\|?[\s:\-|]+\|?", s) and "-" in s:  # table separator row
+            continue
+        if s.startswith("|") and s.endswith("|"):  # table row -> "a | b"
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            line = " | ".join(c for c in cells if c)
+        line = re.sub(r"^\s*#{1,6}\s*", "", line)  # headings
+        line = re.sub(r"^(\s*)[*+]\s+", r"\1- ", line)  # bullets
+        out.append(line)
+    text = "\n".join(out)
+    text = re.sub(r"(\*\*|__)(.+?)\1", r"\2", text)  # bold
+    text = re.sub(r"(?<![\w*])\*(?!\s)([^*\n]+?)\*(?![\w*])", r"\1", text)  # italics
+    text = text.replace("`", "")
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
 def validate_output(answer: str, tools_used: list[str]) -> str:
-    answer = redact_secrets(answer or "")
+    answer = strip_markdown(redact_secrets(answer or ""))
     if tools_used:  # traceability: the user can see which tools informed the answer
         answer += f"\n\n(Tools used: {', '.join(dict.fromkeys(tools_used))})"
     return answer

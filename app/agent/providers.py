@@ -202,6 +202,12 @@ class DemoLLM:
             if not hits:
                 return said("I don't have that in the policy documents.")
             return said(f"According to \"{hits[0]['title']}\": {hits[0]['content'][:260]}...")
+        me = re.search(r"user_id: (\d+)", system)
+        if me and re.search(r"(my|me|i)", q) and "list_entitlements" not in res:
+            return call("list_entitlements", {"user_id": int(me.group(1))})
+        if "list_entitlements" in res and me and re.search(r"(my|me|i)", q):
+            ents = res["list_entitlements"].get("entitlements", [])
+            return said("You hold: " + (", ".join(f"{e['app_name']} {e['permission']}" for e in ents) or "nothing") + ".")
         caps = re.findall(r"(?<![A-Za-z])[A-Z][a-z]+(?![a-z])", text)
         if caps and text.startswith(caps[0]) and len(caps) > 1:
             caps = caps[1:]  # drop a sentence-initial verb such as "Revoke" / "Does"
