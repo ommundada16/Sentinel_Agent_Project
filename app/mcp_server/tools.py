@@ -1,75 +1,107 @@
-"""Tool implementations. They call the repository only (never raw SQL) and bound their output."""
+"""Tool implementations. They call the repository only (never raw SQL) and bound their output.
+
+Every tool receives `actor_id` and `actor_role` injected by the server from the verified login
+(never from the model). Customer tools scope every query by actor_id; admin tools can only reach the
+minimal-field repository views, so personal data is not reachable from here at all.
+"""
 from app.agent.embeddings import get_embedder
 from app.data import db
 from app.data import repository as repo
 
-# WHY: access rules are deterministic code, NOT LLM judgment. The model may surface the decision,
-# never make it ("recognise when a non-AI solution is better").
-HIGH_ALLOWED_DEPARTMENTS = {
-    "FinanceApp": {"Finance", "IT", "Security"},
-    "HRPortal": {"HR", "IT", "Security"},
-}
-DEFAULT_HIGH_DEPARTMENTS = {"IT", "Security"}
 RELEVANCE_FLOOR = 0.15  # below this the docs don't really answer the question
 
 
-def lookup_user(name_or_email: str) -> dict:
+def _need(actor_role: str, role: str) -> dict | None:
+    return None if actor_role == role else {"error": f"not allowed for role {actor_role}"}
+
+
+def search_products(query: str = "", category: str = "", actor_id: int = 0, actor_role: str = "") -> dict:
     with db.session_scope() as s:
-        users, more = repo.find_users(s, name_or_email, limit=5)
-    return {"matches": users, "more_available": more}
+        items, more = repo.search_products(s, query, category, limit=10)
+    return {"products": items, "more_available": more}
 
 
-def list_entitlements(user_id: int, limit: int = 20, offset: int = 0) -> dict:
-    with db.session_scope() as s:
-        if not repo.get_user(s, user_id):
-            return {"error": f"user {user_id} not found"}
-        items, more = repo.list_entitlements_for_user(s, user_id, limit, offset)
-    return {"user_id": user_id, "entitlements": items, "more_available": more}
-
-
-def check_policy(user_id: int, entitlement_id: int) -> dict:
-    with db.session_scope() as s:
-        user = repo.get_user(s, user_id)
-        ent = repo.get_entitlement(s, entitlement_id)
-        if not user or not ent:
-            return {"allowed": False, "reason": "unknown user or entitlement"}
-        if user["status"] != "active":
-            return {"allowed": False, "reason": "user is inactive; inactive users are never eligible"}
-        if repo.user_has_entitlement(s, user_id, entitlement_id):
-            return {"allowed": False, "reason": "user already holds this entitlement"}
-    if ent["sensitivity"] == "high":
-        allowed_depts = HIGH_ALLOWED_DEPARTMENTS.get(ent["app_name"], DEFAULT_HIGH_DEPARTMENTS)
-        if user["department"] not in allowed_depts:
-            return {"allowed": False,
-                    "reason": f"high-sensitivity access to {ent['app_name']} is limited to "
-                              f"{sorted(allowed_depts)}; user is in {user['department']}"}
-    return {"allowed": True, "reason": "meets policy (active user, eligible department)"}
-
-
-def search_governance_docs(query: str) -> dict:
+def search_store_policies(query: str, actor_id: int = 0, actor_role: str = "") -> dict:
     vec = get_embedder().embed([query])[0]  # SAME embedder as ingestion
     with db.session_scope() as s:
-        hits = repo.search_doc_chunks(s, vec, k=4)
+        hits = repo.search_doc_chunks(s, vec, k=3)
     hits = [h for h in hits if h["score"] >= RELEVANCE_FLOOR]
-    if not hits:
-        return {"results": [], "note": "No relevant policy documents found."}
-    return {"results": hits}
+    return {"results": hits} if hits else {"results": [], "note": "No matching store policy found."}
 
 
-def request_access(user_id: int, entitlement_id: int, justification: str) -> dict:
+def list_my_orders(limit: int = 5, actor_id: int = 0, actor_role: str = "") -> dict:
+    if (err := _need(actor_role, "customer")):
+        return err
     with db.session_scope() as s:
-        if not repo.get_user(s, user_id) or not repo.get_entitlement(s, entitlement_id):
-            return {"error": "unknown user or entitlement"}
-        return repo.create_access_request(s, user_id, entitlement_id, justification)
+        return {"orders": repo.list_orders(s, actor_id, limit)}
 
 
-def revoke_access(user_id: int, entitlement_id: int, reason: str) -> dict:
+def get_order_status(order_id: int, actor_id: int = 0, actor_role: str = "") -> dict:
     with db.session_scope() as s:
-        if not repo.user_has_entitlement(s, user_id, entitlement_id):
-            return {"error": "user does not hold this entitlement"}
-        return repo.revoke_entitlement(s, user_id, entitlement_id, reason)
+        # customers: own orders only. admin (account_id=None): status/eta only, no items or totals.
+        o = repo.get_order(s, order_id, actor_id if actor_role == "customer" else None)
+    return o or {"error": f"Order {order_id} not found."}
+
+
+def create_request(category: str, description: str, order_id: int | None = None,
+                   actor_id: int = 0, actor_role: str = "") -> dict:
+    if (err := _need(actor_role, "customer")):
+        return err
+    with db.session_scope() as s:
+        try:
+            return repo.create_request(s, actor_id, category, description, order_id)
+        except repo.OrderError as e:
+            return {"error": str(e)}
+
+
+def list_my_requests(limit: int = 10, actor_id: int = 0, actor_role: str = "") -> dict:
+    if (err := _need(actor_role, "customer")):
+        return err
+    with db.session_scope() as s:
+        return {"requests": repo.list_my_requests(s, actor_id, limit)}
+
+
+def list_open_requests(limit: int = 10, offset: int = 0, actor_id: int = 0, actor_role: str = "") -> dict:
+    if (err := _need(actor_role, "admin")):
+        return err
+    with db.session_scope() as s:
+        items, more = repo.list_open_requests(s, limit, offset)
+        total = repo.count_open_requests(s)
+    return {"open_total": total, "requests": items, "more_available": more}
+
+
+def find_requests(customer_name: str, actor_id: int = 0, actor_role: str = "") -> dict:
+    if (err := _need(actor_role, "admin")):
+        return err
+    with db.session_scope() as s:
+        items, more = repo.find_requests(s, customer_name)
+    return {"requests": items, "more_available": more}
+
+
+def get_request(request_id: int, actor_id: int = 0, actor_role: str = "") -> dict:
+    if (err := _need(actor_role, "admin")):
+        return err
+    with db.session_scope() as s:
+        r = repo.get_request(s, request_id)
+    return r or {"error": f"Request {request_id} not found."}
+
+
+def resolve_request(request_id: int, resolution: str, actor_id: int = 0, actor_role: str = "") -> dict:
+    if (err := _need(actor_role, "admin")):
+        return err
+    with db.session_scope() as s:
+        done = repo.resolve_request(s, request_id, resolution, f"admin#{actor_id}")
+    return done or {"error": f"Request {request_id} is not open."}
+
+
+def low_stock(actor_id: int = 0, actor_role: str = "") -> dict:
+    if (err := _need(actor_role, "admin")):
+        return err
+    with db.session_scope() as s:
+        return {"low_stock": repo.low_stock(s)}
 
 
 TOOL_FUNCS = {f.__name__: f for f in [
-    lookup_user, list_entitlements, check_policy, search_governance_docs, request_access, revoke_access,
+    search_products, search_store_policies, list_my_orders, get_order_status, create_request,
+    list_my_requests, list_open_requests, find_requests, get_request, resolve_request, low_stock,
 ]}
