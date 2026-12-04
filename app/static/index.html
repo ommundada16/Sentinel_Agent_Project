@@ -21,7 +21,7 @@ input,select{padding:8px;border:1px solid var(--bd);border-radius:8px;background
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row input{flex:1;min-width:120px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .prod{border:1px solid var(--bd);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:4px}
-.prod b{font-size:14px}.price{color:var(--acc);font-weight:600}.low{color:var(--warn);font-size:12px}.out{color:var(--bad);font-size:12px}
+.prod img{width:100%;height:90px;object-fit:cover;border-radius:8px;background:#eef1ee}.prod b{font-size:14px}.price{color:var(--acc);font-weight:600}.low{color:var(--warn);font-size:12px}.out{color:var(--bad);font-size:12px}
 .card{border:1px solid var(--bd);border-radius:10px;padding:10px;margin-bottom:8px}
 .tag{padding:1px 8px;border-radius:99px;font-size:11px;border:1px solid var(--bd);color:var(--mut)}
 .tag.open{color:var(--warn);border-color:var(--warn)}.tag.resolved,.tag.delivered{color:var(--acc);border-color:var(--acc)}
@@ -112,7 +112,7 @@ function shopHtml(q=$("#sq")?.value||"",c=$("#sc")?.value||""){
   const lines=Object.entries(cart).map(([id,n])=>{const p=prods.find(x=>x.id==id);return p?{p,n}:null}).filter(Boolean);
   const total=lines.reduce((s,l)=>s+l.p.price_cents*l.n,0);
   return `<div class="row" style="margin-bottom:10px"><input id="sq" placeholder="Search products" value="${esc(q)}"><select id="sc"><option value="">All</option>${cats.map(x=>`<option ${x===c?"selected":""}>${esc(x)}</option>`).join("")}</select></div>
-  <div class="grid">${prods.filter(p=>(!q||p.name.toLowerCase().includes(q.toLowerCase()))&&(!c||p.category===c)).map(p=>`<div class="prod"><b>${esc(p.name)}</b><span class="sub">${esc(p.unit)}</span><span class="price">${esc(p.price)}</span>
+  <div class="grid">${prods.filter(p=>(!q||p.name.toLowerCase().includes(q.toLowerCase()))&&(!c||p.category===c)).map(p=>`<div class="prod"><img loading="lazy" alt="${esc(p.name)}" src="${esc(p.image_url||"")}" onerror="this.style.visibility='hidden'"><b>${esc(p.name)}</b><span class="sub">${esc(p.unit)}</span><span class="price">${esc(p.price)}</span>
    ${p.stock===0?'<span class="out">Out of stock</span>':p.stock<=10?`<span class="low">Only ${p.stock} left</span>`:""}<button class="sm" data-add="${p.id}" ${p.stock===0?"disabled":""}>Add</button></div>`).join("")}</div>
   <div class="cart"><h2>Cart</h2>${lines.length?lines.map(l=>`<div class="row"><span class="grow">${l.n} x ${esc(l.p.name)}</span><span>$${(l.p.price_cents*l.n/100).toFixed(2)}</span><button class="ghost sm" data-rm="${l.p.id}">-</button></div>`).join("")+
   `<div class="row" style="margin-top:8px"><b class="grow">Total $${(total/100).toFixed(2)}</b><button id="place">Place order</button></div><div id="oerr" class="sub"></div>`:'<p class="empty">Your cart is empty.</p>'}</div>`}

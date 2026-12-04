@@ -40,6 +40,7 @@ class Product(Base):
     unit: Mapped[str] = mapped_column(String(30))
     stock: Mapped[int] = mapped_column(Integer, default=0)
     description: Mapped[str] = mapped_column(String(300), default="")
+    image_url: Mapped[str] = mapped_column(String(300), default="")
 
 
 class Order(Base):

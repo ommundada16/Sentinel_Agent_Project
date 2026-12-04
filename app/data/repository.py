@@ -56,7 +56,7 @@ def first_name(name: str) -> str:
 
 
 # ---------- products ----------
-PRODUCT_FIELDS = ("id", "name", "category", "price_cents", "unit", "stock", "description")
+PRODUCT_FIELDS = ("id", "name", "category", "price_cents", "unit", "stock", "description", "image_url")
 
 
 def _product(p: Product) -> dict:
@@ -107,7 +107,7 @@ def place_order(s: Session, account_id: int, items: list[dict]) -> dict:
     s.add(order)
     s.flush()
     total = 0
-    for pid, qty in merged.items():
+    for pid, qty in sorted(merged.items()):  # fixed lock order => concurrent orders cannot deadlock
         p = s.get(Product, pid)
         if not p:
             raise OrderError(f"Product {pid} does not exist.")
@@ -139,12 +139,15 @@ def list_orders(s: Session, account_id: int, limit: int = 5) -> list[dict]:
 
 
 def get_order(s: Session, order_id: int, account_id: int | None) -> dict | None:
-    """account_id=None is the admin view: status only, no items or customer details beyond status/eta/total."""
+    """account_id=None is the admin view: status/eta plus the support requests raised on that order (no items, totals or contact details)."""
     o = s.get(Order, order_id)
     if not o or (account_id is not None and o.account_id != account_id):
         return None
     if account_id is None:
-        return {"order_id": o.id, "status": o.status, "eta": o.eta, "placed_on": o.created_at.date().isoformat()}
+        rows = s.execute(select(SupportRequest, Account.name).join(Account, Account.id == SupportRequest.account_id)
+                         .where(SupportRequest.order_id == o.id).order_by(SupportRequest.id))
+        return {"order_id": o.id, "status": o.status, "eta": o.eta, "placed_on": o.created_at.date().isoformat(),
+                "requests": [_admin_request(r, n) for r, n in rows]}
     return _order(s, o)
 
 

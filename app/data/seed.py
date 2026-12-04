@@ -29,25 +29,34 @@ PRODUCTS = [
     (4, "Strawberries", "Fruits", 349, "250 g", 25, "Sweet strawberries"),
     (5, "Tomatoes", "Vegetables", 179, "1 kg", 70, "Vine ripened tomatoes"),
     (6, "Potatoes", "Vegetables", 99, "1 kg", 120, "All-purpose potatoes"),
-    (7, "Onions", "Vegetables", 109, "1 kg", 90, "Red onions"),
     (8, "Spinach", "Vegetables", 149, "250 g", 5, "Fresh baby spinach"),
     (9, "Carrots", "Vegetables", 139, "500 g", 45, "Crunchy carrots"),
     (10, "Whole Milk", "Dairy", 189, "1 litre", 100, "Fresh whole milk"),
     (11, "Eggs", "Dairy", 329, "12 pack", 60, "Free-range eggs"),
-    (12, "Cheddar Cheese", "Dairy", 449, "200 g", 30, "Mature cheddar"),
     (13, "Greek Yogurt", "Dairy", 259, "500 g", 8, "Thick plain yogurt"),
     (14, "Butter", "Dairy", 399, "250 g", 40, "Salted butter"),
     (15, "Sourdough Bread", "Bakery", 399, "1 loaf", 20, "Baked this morning"),
     (16, "Croissants", "Bakery", 349, "4 pack", 15, "Butter croissants"),
-    (17, "Basmati Rice", "Pantry", 899, "2 kg", 50, "Long grain basmati"),
     (18, "Pasta", "Pantry", 199, "500 g", 80, "Durum wheat penne"),
-    (19, "Olive Oil", "Pantry", 1099, "500 ml", 35, "Extra virgin olive oil"),
-    (20, "Chickpeas", "Pantry", 129, "400 g can", 9, "Cooked chickpeas"),
-    (21, "Orange Juice", "Beverages", 349, "1 litre", 40, "No sugar added"),
-    (22, "Green Tea", "Beverages", 499, "25 bags", 30, "Green tea bags"),
-    (23, "Chicken Breast", "Meat", 799, "500 g", 25, "Skinless chicken breast"),
-    (24, "Frozen Peas", "Frozen", 189, "500 g", 55, "Garden peas"),
 ]
+
+IMAGES = {
+    1: "https://commons.wikimedia.org/wiki/Special:FilePath/Banana-Single.jpg?width=300",
+    2: "https://commons.wikimedia.org/wiki/Special:FilePath/Red_Apple.jpg?width=300",
+    3: "https://commons.wikimedia.org/wiki/Special:FilePath/Oranges_and_orange_juice.jpg?width=300",
+    4: "https://commons.wikimedia.org/wiki/Special:FilePath/Strawberries.jpg?width=300",
+    5: "https://commons.wikimedia.org/wiki/Special:FilePath/Tomato_je.jpg?width=300",
+    6: "https://commons.wikimedia.org/wiki/Special:FilePath/Potato_and_cross_section.jpg?width=300",
+    8: "https://commons.wikimedia.org/wiki/Special:FilePath/Spinach.jpg?width=300",
+    9: "https://commons.wikimedia.org/wiki/Special:FilePath/Carrots.jpg?width=300",
+    10: "https://commons.wikimedia.org/wiki/Special:FilePath/Milk_glass.jpg?width=300",
+    11: "https://commons.wikimedia.org/wiki/Special:FilePath/Chicken_eggs.jpg?width=300",
+    13: "https://commons.wikimedia.org/wiki/Special:FilePath/Yogurt.jpg?width=300",
+    14: "https://commons.wikimedia.org/wiki/Special:FilePath/Butter.jpg?width=300",
+    15: "https://commons.wikimedia.org/wiki/Special:FilePath/Sourdough.jpg?width=300",
+    16: "https://commons.wikimedia.org/wiki/Special:FilePath/Croissant.jpg?width=300",
+    18: "https://commons.wikimedia.org/wiki/Special:FilePath/Penne.jpg?width=300",
+}
 
 
 def _order(s: Session, oid: int, account_id: int, status: str, eta: str, days_ago: int, lines: list[tuple[int, int]]):
@@ -63,13 +72,13 @@ def seed(s: Session, embedder: EmbeddingProvider | None = None) -> None:
     pw = hash_password(DEMO_PASSWORD)
     s.add_all(Account(id=i, username=u, name=n, role=r, email=e, phone=ph, address=a, password_hash=pw)
               for i, u, n, r, e, ph, a in ACCOUNTS)
-    s.add_all(Product(id=i, name=n, category=c, price_cents=p, unit=u, stock=st, description=d)
+    s.add_all(Product(id=i, name=n, category=c, price_cents=p, unit=u, stock=st, description=d, image_url=IMAGES[i])
               for i, n, c, p, u, st, d in PRODUCTS)
     s.flush()
     _order(s, 1001, 2, "delivered", "Delivered", 3, [(10, 2), (11, 1), (15, 1), (4, 2)])
-    _order(s, 1002, 2, "out_for_delivery", "Today, 1pm-5pm", 0, [(1, 2), (5, 1), (23, 1)])
-    _order(s, 1003, 3, "delivered", "Delivered", 5, [(17, 1), (19, 1), (20, 3)])
-    _order(s, 1004, 3, "packed", "Tomorrow, 9am-1pm", 0, [(2, 1), (21, 2)])
+    _order(s, 1002, 2, "out_for_delivery", "Today, 1pm-5pm", 0, [(1, 2), (5, 1), (14, 1)])
+    _order(s, 1003, 3, "delivered", "Delivered", 5, [(18, 2), (14, 1), (3, 3)])
+    _order(s, 1004, 3, "packed", "Tomorrow, 9am-1pm", 0, [(2, 1), (10, 2)])
     _order(s, 1005, 4, "delivered", "Delivered", 2, [(13, 2), (16, 1), (9, 1)])
     s.flush()
     now = datetime.now(UTC)
@@ -78,7 +87,7 @@ def seed(s: Session, embedder: EmbeddingProvider | None = None) -> None:
                        description="Strawberries were missing from my order 1001.",
                        created_at=now - timedelta(days=2)),
         SupportRequest(id=2, account_id=3, order_id=1003, category="damaged_item",
-                       description="One chickpea can was dented and leaking.",
+                       description="One pasta pack was torn open.",
                        created_at=now - timedelta(days=4)),
         SupportRequest(id=3, account_id=4, order_id=1005, category="late_delivery",
                        description="Order arrived two hours after the slot.",

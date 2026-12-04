@@ -22,7 +22,7 @@ class NoArgs(_Args):
 class SearchProductsArgs(_Args):
     query: str = Field(default="", max_length=100, description="Product name or keyword, e.g. 'milk'")
     category: str = Field(default="", max_length=50,
-                          description="One of Fruits, Vegetables, Dairy, Bakery, Pantry, Beverages, Meat, Frozen")
+                          description="One of Fruits, Vegetables, Dairy, Bakery, Pantry")
 
 
 class SearchPoliciesArgs(_Args):
@@ -82,7 +82,7 @@ TOOL_SPECS: dict[str, ToolSpec] = {s.name: s for s in [
     ToolSpec("search_store_policies", "Look up store policies: delivery, refunds, substitutions, freshness, privacy.",
              SearchPoliciesArgs, frozenset({C, A})),
     ToolSpec("list_my_orders", "List the logged-in customer's recent orders.", ListMyOrdersArgs, frozenset({C})),
-    ToolSpec("get_order_status", "Status and delivery estimate of an order (customers: their own orders only).",
+    ToolSpec("get_order_status", "Status and delivery estimate of an order (customers: their own orders only). For admins it also lists the support requests raised on that order, e.g. refunds.",
              OrderStatusArgs, frozenset({C, A})),
     ToolSpec("create_request", "Create a support request for the logged-in customer (missing/damaged/late item, refund).",
              CreateRequestArgs, frozenset({C}), write=True),

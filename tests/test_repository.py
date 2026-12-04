@@ -41,7 +41,8 @@ def test_customer_sees_only_own_orders(seeded):
 def test_admin_order_view_has_no_items_or_totals(seeded):
     with db.session_scope() as s:
         o = repo.get_order(s, 1001, None)
-    assert set(o) == {"order_id", "status", "eta", "placed_on"}
+    assert set(o) == {"order_id", "status", "eta", "placed_on", "requests"}
+    assert o["requests"][0]["issue"] and "email" not in str(o) and "address" not in str(o)
 
 
 def test_cannot_raise_request_about_someone_elses_order(seeded):
@@ -67,3 +68,39 @@ def test_resolve_request_only_once(seeded):
         assert repo.resolve_request(s, 1, "Refund issued", "admin#1")["status"] == "resolved"
         assert repo.resolve_request(s, 1, "again", "admin#1") is None
         assert repo.count_open_requests(s) == 3
+
+
+def test_concurrent_buyers_cannot_oversell(tmp_path):
+    """Race condition guard: 10 shoppers race for 5 spinach (id 8). Exactly stock-many may succeed, stock never goes negative.
+    Uses its own file DB so real threads/connections are involved (the shared in-memory test DB is single-connection)."""
+    import threading
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from app.agent.embeddings import HashEmbeddingProvider
+    from app.data.models import Base, Product
+    from app.data.seed import seed
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'race.db'}", connect_args={"timeout": 30, "check_same_thread": False})
+    Base.metadata.create_all(eng)
+    with Session(eng) as s:
+        seed(s, HashEmbeddingProvider())
+        s.commit()
+    results: list[bool] = []
+
+    def buy():
+        try:
+            with Session(eng) as s:
+                repo.place_order(s, 2, [{"product_id": 8, "qty": 1}])
+                s.commit()
+            results.append(True)
+        except Exception:
+            results.append(False)
+
+    threads = [threading.Thread(target=buy) for _ in range(10)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    with Session(eng) as s:
+        left = s.get(Product, 8).stock
+    assert left >= 0 and results.count(True) + left == 5 and results.count(True) <= 5
