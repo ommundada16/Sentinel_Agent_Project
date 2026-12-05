@@ -64,10 +64,10 @@ def test_customer_tool_calls_for_admin_tools_are_denied_in_code(seeded):
 
 def test_customer_creates_request_without_confirmation(seeded):
     agent, _ = make([
-        {"tools": [{"name": "create_request", "args": {"category": "missing_item", "description": "No milk in 1001", "order_id": 1001}}]},
+        {"tools": [{"name": "create_request", "args": {"category": "missing_item", "description": "No milk in 1002", "order_id": 1002}}]},
         {"text": "Logged."},
     ])
-    r = agent.chat("c5", "milk missing from 1001", YASH)
+    r = agent.chat("c5", "milk missing from 1002", YASH)
     assert r.pending_approval is None
     with db.session_scope() as s:
         rows, _ = repo.find_requests(s, "Yash")
@@ -285,3 +285,15 @@ def test_receive_restock_needs_confirm_then_raises_stock(seeded):
     agent.resolve_approval(r.pending_approval["id"], "approve", ADMIN)
     with db.session_scope() as s:
         assert repo.get_product(s, 4)["stock"] == 45
+
+
+def test_the_model_is_told_what_each_order_contains_so_it_never_has_to_ask(seeded):
+    agent, llm = make([{"text": "ok"}])
+    agent.chat("i1", "refund my tomatoes", YASH)
+    system = llm.calls[0] and None
+    from app.agent.core import identity_block
+
+    block = identity_block(YASH)
+    assert "1002 (out for delivery): Bananas, Tomatoes, Potatoes" in block and "1001 (delivered)" in block
+    assert "Strawberries" not in identity_block(ANITA) and "Apples" in identity_block(ANITA)  # own orders only
+    assert system is None

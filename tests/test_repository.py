@@ -132,3 +132,13 @@ def test_refund_on_a_delivered_order_marks_it_refunded_and_other_requests_leave_
         assert repo.get_order(s, 1001, 2)["status"] == "refunded"
         assert "order_status" not in repo.resolve_request(s, 1, "Sent strawberries", "admin")  # missing_item
         assert repo.get_order(s, 1001, 2)["status"] == "refunded"
+
+
+def test_same_open_problem_on_the_same_order_is_not_duplicated(seeded):
+    with db.session_scope() as s:
+        first = repo.create_request(s, 2, "refund", "refund the tomatoes", 1002)
+        again = repo.create_request(s, 2, "refund", "refund my money of tomatoes", 1002)
+        other = repo.create_request(s, 2, "damaged_item", "tomatoes damaged", 1002)
+        none = repo.create_request(s, 2, "other", "a question", None)
+    assert again["request_id"] == first["request_id"] and again["already_open"]
+    assert other["request_id"] != first["request_id"] and "already_open" not in none

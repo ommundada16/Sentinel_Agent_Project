@@ -43,9 +43,12 @@ def identity_block(p: Principal) -> str:
         if p.role == "customer":
             orders = repo.list_orders(s, p.account_id, limit=1)
             if orders:
-                ids = ", ".join(str(o["order_id"]) for o in repo.list_orders(s, p.account_id, limit=10))
+                recent = repo.list_orders(s, p.account_id, limit=6)
+                ids = ", ".join(str(o["order_id"]) for o in recent)
+                contents = "; ".join(f"{o['order_id']} ({o['status'].replace('_', ' ')}): "
+                                     + ", ".join(i["product"] for i in o["items"]) for o in recent)
                 facts = (f"Latest order: {orders[0]['order_id']} ({orders[0]['status'].replace('_', ' ')}). "
-                         f"Order numbers on this account: {ids}. ")
+                         f"Order numbers on this account: {ids}. Orders and their items: {contents}. ")
         else:
             facts = f"Open support requests: {repo.count_open_requests(s)}. "
     return (f"\n\nCURRENT USER (verified by the system):\nName: {p.display_name} | role: {p.role}\n"

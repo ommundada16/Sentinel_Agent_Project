@@ -165,6 +165,12 @@ def create_request(s: Session, account_id: int, category: str, description: str,
         o = s.get(Order, order_id)
         if not o or o.account_id != account_id:  # you can only raise a request about YOUR order
             raise OrderError("That order is not on your account.")
+    if order_id is not None:  # same problem on the same order, still open: do not create a duplicate
+        dup = s.scalar(select(SupportRequest).where(
+            SupportRequest.account_id == account_id, SupportRequest.order_id == order_id,
+            SupportRequest.category == category, SupportRequest.status == "open").order_by(SupportRequest.id))
+        if dup:
+            return {"request_id": dup.id, "status": dup.status, "category": dup.category, "already_open": True}
     r = SupportRequest(account_id=account_id, order_id=order_id, category=category,
                        description=description.strip()[:1000], status="open")
     s.add(r)
