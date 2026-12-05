@@ -33,14 +33,6 @@ def place_order(items: list[dict], actor_id: int = 0, actor_role: str = '') -> d
     return tools.place_order(items, actor_id, actor_role)
 
 @mcp.tool()
-def check_delivery_area(pincode: str, actor_id: int = 0, actor_role: str = '') -> dict:
-    return tools.check_delivery_area(pincode, actor_id, actor_role)
-
-@mcp.tool()
-def get_nutrition(product: str, actor_id: int = 0, actor_role: str = '') -> dict:
-    return tools.get_nutrition(product, actor_id, actor_role)
-
-@mcp.tool()
 def list_my_orders(limit: int = 5, actor_id: int = 0, actor_role: str = '') -> dict:
     return tools.list_my_orders(limit, actor_id, actor_role)
 

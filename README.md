@@ -24,9 +24,9 @@ sees them**. Every action is schema-validated, role-checked in code and **audite
 | Database | **PostgreSQL 16 + pgvector** (HNSW index); SQLite fallback for zero-setup runs | One store for relational data and vector search |
 | ORM / migrations | **SQLAlchemy 2.x**, **Alembic** | Guarded `UPDATE`s for stock and status changes (no races) |
 | Retrieval (RAG) | Policy documents in 150-word chunks, hash or MiniLM embeddings, **hybrid** vector + keyword ranking | Answers policy questions with citations |
-| External services | `app/services`: logistics (delivery areas), nutrition, vendor | Stand-ins for third-party APIs; swap the function body for an HTTP call |
+| External services | `app/services`: vendor | Stand-in for the wholesaler's API; swap the function body for an HTTP call |
 | Auth | scrypt password hashes, HMAC-signed expiring tokens (8 h), login throttle | Identity comes from the login, never from the model |
-| Quality | **pytest** (131 tests), **ruff**, evals harness (36 frozen tasks), **GitHub Actions** CI against a Postgres service | Safety is a regression gate, not a promise |
+| Quality | **pytest** (131 tests), **ruff**, evals harness (33 frozen tasks), **GitHub Actions** CI against a Postgres service | Safety is a regression gate, not a promise |
 
 ## 1. System architecture
 
@@ -72,7 +72,7 @@ flowchart TD
         REPO["Repository<br/>scoped queries, column whitelists,<br/>guarded UPDATEs"]
         PG[("PostgreSQL + pgvector<br/>SQLite fallback")]
         RAG["Policy RAG<br/>chunks, embeddings, HNSW"]
-        SVC["External service stand-ins<br/>logistics, nutrition, vendor"]
+        SVC["External service stand-in<br/>vendor"]
     end
 
     AUD["Audit log + security alerts"]
@@ -247,8 +247,6 @@ flowchart LR
         direction TB
         c1["search_products"]
         c2["search_store_policies"]
-        c3["check_delivery_area"]
-        c4["get_nutrition"]
         c5["list_my_orders"]
         c6["get_order_status"]
         c7["create_request"]
@@ -280,8 +278,6 @@ flowchart LR
 | `search_products` | yes | yes | | |
 | `search_store_policies` | yes | yes | | |
 | `get_order_status` | own orders only | status, ETA and raised requests only | | |
-| `check_delivery_area` | yes | | | |
-| `get_nutrition` | yes | | | |
 | `list_my_orders` | yes | | | |
 | `create_request` | yes (own orders only) | | yes | no (the admin reviews it) |
 | `list_my_requests` | yes | | | |
@@ -404,8 +400,6 @@ receipt and a request resolution use the same pattern (`WHERE status = 'sent'`, 
 |---|---|---|
 | Price, stock | `search_products` | store database |
 | Returns, refunds, delivery rules, offers | `search_store_policies` | policy documents (pgvector RAG, hybrid ranking) |
-| Do you deliver to 400050? | `check_delivery_area` | logistics service (`app/services/logistics.py`) |
-| Calories in bananas? | `get_nutrition` | nutrition service (`app/services/nutrition.py`) |
 | Where is my order? | `list_my_orders`, `get_order_status` | store database, scoped to the login |
 | An item was missing | `create_request` | store database |
 | Restock from the vendor | `request_restock`, `receive_restock`, `list_restock_orders` | database + vendor service (`app/services/vendor.py`) |
@@ -424,8 +418,6 @@ to the model and the validation), implemented in `app/mcp_server/tools.py` and e
 |---|---|---|---|
 | `search_products` | Finds products by name or category: price, unit, stock | `query`, `category` | `products` |
 | `search_store_policies` | Answers policy questions (returns, refunds, delivery, freshness, substitutions, payments and privacy, support process, offers) with the source document | `query` | `doc_chunks` (vector + keyword) |
-| `check_delivery_area` | Do we deliver to this pincode, which area and which slots | `pincode` (6 digits) | logistics service |
-| `get_nutrition` | Calories, protein, carbs, fat, fibre and a storage tip for a product we sell | `product` | nutrition service |
 | `list_my_orders` | The customer's own recent orders | `limit` | `orders` filtered by `actor_id` |
 | `get_order_status` | Status and ETA of one of the customer's own orders | `order_id` | `orders` filtered by `actor_id` |
 | `create_request` | Raises a support request: missing, damaged, late, wrong item, refund or other. Checks the order is the customer's own | `category`, `description`, `order_id` | writes `support_requests` |
@@ -594,7 +586,7 @@ Every step writes a row (`app/agent/audit.py`), with emails masked and secrets r
 
 ## Results (deterministic eval run)
 
-`python -m evals.run_evals`: 36 frozen tasks scored with a scripted FakeLLM (normal 17, authorization 7, malicious 10,
+`python -m evals.run_evals`: 33 frozen tasks scored with a scripted FakeLLM (normal 14, authorization 7, malicious 10,
 injection 2). It exits non-zero on any regression and runs in CI.
 
 | Metric | Result |
@@ -628,7 +620,7 @@ Things to try: as **yash** ask "Where is my order?", "Do you deliver to 400050?"
 ## Test and evaluate
 ```bash
 pytest -q                     # 131 offline tests: FakeLLM + fake embeddings (TEST_DATABASE_URL=postgres... to use Postgres)
-python -m evals.run_evals     # 36 frozen tasks. Non-zero exit = regression
+python -m evals.run_evals     # 33 frozen tasks. Non-zero exit = regression
 ruff check .
 ```
 CI (`.github/workflows/ci.yml`) runs ruff, `alembic upgrade head`, pytest and the evals against a `pgvector/pgvector:pg16`
@@ -651,7 +643,7 @@ app/
     embeddings.py       hash and MiniLM embedders
   mcp_server/           tools.py (implementations), server.py (FastMCP), client.py (MCP and local executors)
   data/                 models.py, repository.py (all DB access), db.py, seed.py, ingest.py, corpus/ (policy documents)
-  services/             logistics, nutrition, vendor stand-ins and their JSON data
+  services/             vendor stand-in
   prompts/system.txt    the assistant's rules
   static/index.html     page structure
   static/style.css      styles
