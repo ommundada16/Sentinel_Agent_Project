@@ -132,10 +132,11 @@ function wireShop(L){
     catch(x){$("#oerr").textContent=x.message;pl.disabled=false}}}
 // ---------------- admin ----------------
 async function adminView(L){
-  const [rq,ls,al]=await Promise.all([api("/admin/requests"),api("/admin/low-stock"),api("/admin/alerts")]);
+  const [rq,ls,al,rs]=await Promise.all([api("/admin/requests"),api("/admin/low-stock"),api("/admin/alerts"),api("/admin/restock")]);
   L.innerHTML=`<section><h2>Requests to resolve (${rq.open_total})</h2>${rq.requests.length?rq.requests.map(r=>`<div class="card"><div class="row"><b>Request ${r.request_id}</b><span class="tag">${esc(nice(r.category))}</span><span class="sub">${esc(r.customer)}${r.order_id?" - order "+r.order_id:""}</span></div>
     <div>${esc(r.issue)}</div><div class="row" style="margin-top:8px"><input data-note="${r.request_id}" placeholder="Resolution note" value="Resolved by store admin"><button class="sm" data-res="${r.request_id}">Resolve</button></div></div>`).join(""):'<p class="empty">Nothing waiting. All caught up.</p>'}</section>
   <section><h2>Low stock</h2>${ls.length?ls.map(p=>`<div class="row"><span class="grow">${esc(p.name)}</span><span class="low">${p.stock} left</span></div>`).join(""):'<p class="empty">Stock levels are fine.</p>'}</section>
+  <section><h2>Restock orders sent to vendor (${rs.length})</h2>${rs.length?rs.slice(0,5).map(r=>`<div class="card"><div class="row"><b>${esc(r.reference||"Restock "+r.restock_id)}</b><span class="tag resolved">${esc(r.status)}</span><span class="sub">${esc(r.vendor)} - ${esc(r.created)}</span></div><div>${r.items.map(i=>esc(i.qty+" x "+i.product)).join(", ")}</div></div>`).join(""):'<p class="empty">Nothing sent yet. Tell the assistant, for example "Order 40 strawberries and 30 croissants from the vendor".</p>'}</section>
   <section><h2>Security alerts (${al.length})</h2>${al.length?al.slice(0,8).map(a=>`<div class="card"><div class="row"><b>${esc(a.username)}</b><span class="tag open">${esc(nice(a.category))}</span><span class="sub">${esc(a.ts.slice(0,16).replace("T"," "))}</span></div><div class="sub">${esc(a.message)}</div></div>`).join(""):'<p class="empty">No flagged messages.</p>'}</section>`;
   L.querySelectorAll("[data-res]").forEach(b=>b.onclick=async()=>{const id=b.dataset.res,note=L.querySelector(`[data-note="${id}"]`).value;b.disabled=true;
     try{await api(`/admin/requests/${id}/resolve`,{resolution:note});say("a","Request "+id+" resolved.");render()}catch(x){b.disabled=false;alert(x.message)}})}

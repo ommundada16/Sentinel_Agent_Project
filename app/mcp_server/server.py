@@ -17,6 +17,14 @@ def search_store_policies(query: str, actor_id: int = 0, actor_role: str = '') -
     return tools.search_store_policies(query, actor_id, actor_role)
 
 @mcp.tool()
+def request_restock(items: list[dict], note: str = '', actor_id: int = 0, actor_role: str = '') -> dict:
+    return tools.request_restock(items, note, actor_id, actor_role)
+
+@mcp.tool()
+def list_restock_orders(limit: int = 5, actor_id: int = 0, actor_role: str = '') -> dict:
+    return tools.list_restock_orders(limit, actor_id, actor_role)
+
+@mcp.tool()
 def place_order(items: list[dict], actor_id: int = 0, actor_role: str = '') -> dict:
     return tools.place_order(items, actor_id, actor_role)
 

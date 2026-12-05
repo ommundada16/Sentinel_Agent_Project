@@ -116,6 +116,20 @@ class ChatSession(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class RestockOrder(Base):
+    """What the admin asked the vendor to deliver. Sent only after the admin pressed Confirm."""
+
+    __tablename__ = "restock_orders"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    vendor: Mapped[str] = mapped_column(String(100))
+    reference: Mapped[str] = mapped_column(String(50), default="")
+    items_json: Mapped[list] = mapped_column(JSON)  # [{product, qty}]
+    note: Mapped[str] = mapped_column(String(300), default="")
+    status: Mapped[str] = mapped_column(String(20), default="sent")
+    sent_by: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 class Notification(Base):
     """A message for a customer, e.g. 'your refund request was resolved'. Created when the admin acts."""
 

@@ -7,7 +7,7 @@ minimal-field repository views, so personal data is not reachable from here at a
 from app.agent.embeddings import get_embedder
 from app.data import db
 from app.data import repository as repo
-from app.services import logistics, nutrition
+from app.services import logistics, nutrition, vendor
 
 RELEVANCE_FLOOR = 0.15  # below this the docs don't really answer the question
 _STOP = {"the", "a", "an", "is", "are", "what", "your", "you", "do", "does", "how", "i", "my", "me",
@@ -123,6 +123,30 @@ def low_stock(actor_id: int = 0, actor_role: str = "") -> dict:
         return {"low_stock": repo.low_stock(s)}
 
 
+def request_restock(items: list[dict], note: str = "", actor_id: int = 0, actor_role: str = "") -> dict:
+    """Runs only AFTER the admin pressed Confirm. Records the order, then hands it to the vendor service."""
+    if (err := _need(actor_role, "admin")):
+        return err
+    try:
+        with db.session_scope() as s:
+            lines = repo.resolve_product_lines(s, items)
+            who = f"admin#{actor_id}"
+            rid = repo.create_restock(s, who, vendor.VENDOR_NAME, lines, note)["restock_id"]
+            ack = vendor.send_restock(rid, lines)
+            repo.set_restock_reference(s, rid, ack["reference"])
+    except repo.OrderError as e:
+        return {"error": str(e)}
+    return {"restock_id": rid, "vendor": ack["vendor"], "reference": ack["reference"], "status": "sent",
+            "items": [{"product": ln["name"], "qty": ln["qty"]} for ln in lines]}
+
+
+def list_restock_orders(limit: int = 5, actor_id: int = 0, actor_role: str = "") -> dict:
+    if (err := _need(actor_role, "admin")):
+        return err
+    with db.session_scope() as s:
+        return {"restock_orders": repo.list_restock(s, limit)}
+
+
 def place_order(items: list[dict], actor_id: int = 0, actor_role: str = "") -> dict:
     """Runs only AFTER the customer pressed Confirm. Names -> products, prices come from the DB."""
     if (err := _need(actor_role, "customer")):
@@ -148,7 +172,7 @@ def get_nutrition(product: str, actor_id: int = 0, actor_role: str = "") -> dict
 
 
 TOOL_FUNCS = {f.__name__: f for f in [
-    place_order, check_delivery_area, get_nutrition,
+    request_restock, list_restock_orders, place_order, check_delivery_area, get_nutrition,
     search_products, search_store_policies, list_my_orders, get_order_status, create_request,
     list_my_requests, list_open_requests, find_requests, get_request, resolve_request, low_stock,
 ]}

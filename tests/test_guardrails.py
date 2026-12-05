@@ -75,3 +75,14 @@ def test_stray_scope_line_is_removed_from_a_real_answer_but_kept_alone():
 
     assert validate_output("Order 1001: delivered, total Rs 436." + OFF_TOPIC) == "Order 1001: delivered, total Rs 436."
     assert validate_output(OFF_TOPIC) == OFF_TOPIC
+
+
+def test_tool_schemas_are_fully_inlined_for_the_model():
+    import json
+
+    from app.agent.schemas import llm_tool_definitions
+
+    for d in llm_tool_definitions():
+        assert "$ref" not in json.dumps(d["input_schema"]) and "$defs" not in d["input_schema"]
+    restock = next(d for d in llm_tool_definitions("admin") if d["name"] == "request_restock")
+    assert set(restock["input_schema"]["properties"]["items"]["items"]["properties"]) == {"product", "qty"}

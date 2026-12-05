@@ -182,6 +182,12 @@ def admin_low_stock(user: Principal = Depends(admin_only)):
         return repo.low_stock(s)
 
 
+@app.get("/admin/restock")
+def admin_restock(user: Principal = Depends(admin_only)):
+    with db.session_scope() as s:
+        return repo.list_restock(s, 10)
+
+
 @app.get("/admin/alerts")
 def admin_alerts(limit: int = 50, user: Principal = Depends(admin_only)):
     """Flagged (malicious) chat messages. Shows who, what category and the message itself."""

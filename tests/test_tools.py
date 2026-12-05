@@ -78,3 +78,14 @@ def test_policy_search_finds_the_right_document_for_plain_questions(seeded):
     top = lambda q: tools.search_store_policies(q)["results"][0]["title"]  # noqa: E731
     assert top("What is your refund policy?") == "Returns and Refunds Policy"
     assert top("are there any offers in the store") == "Offers and Savings"
+
+
+def test_restock_tools_are_admin_only_and_record_the_order(seeded):
+    items = [{"product": "strawberries", "qty": 40}, {"product": "Croissants", "qty": 30}]
+    assert "error" in tools.request_restock(items, actor_id=2, actor_role="customer")
+    assert "error" in tools.list_restock_orders(actor_id=2, actor_role="customer")
+    out = tools.request_restock(items, "urgent", actor_id=1, actor_role="admin")
+    assert out["status"] == "sent" and out["reference"].startswith("VND-") and out["items"][0] == {"product": "Strawberries", "qty": 40}
+    assert "error" in tools.request_restock([{"product": "unicorn steak", "qty": 5}], actor_id=1, actor_role="admin")
+    listed = tools.list_restock_orders(actor_id=1, actor_role="admin")["restock_orders"]
+    assert len(listed) == 1 and listed[0]["note"] == "urgent" and listed[0]["reference"] == out["reference"]

@@ -134,3 +134,9 @@ def test_admin_resolving_a_refund_updates_the_customers_order_and_notifications(
     assert c.get("/notifications", headers=admin).status_code == 403
     c.post("/notifications/read", headers=yash)
     assert c.get("/notifications", headers=yash).json()["unread"] == 0
+
+
+def test_restock_panel_is_admin_only(seeded):
+    c = client_with([])
+    assert c.get("/admin/restock", headers=login(c, "yash")).status_code == 403
+    assert c.get("/admin/restock", headers=login(c, "admin")).json() == []

@@ -21,6 +21,7 @@ from app.data.models import (
     OrderItem,
     PendingApproval,
     Product,
+    RestockOrder,
     SupportRequest,
 )
 
@@ -254,6 +255,26 @@ def resolve_request(s: Session, request_id: int, note: str, resolved_by: str) ->
             msg += f" Order {r.order_id} is now {new_status}."
     s.add(Notification(account_id=r.account_id, message=msg))
     return out
+
+
+# ---------- restock orders to the vendor (admin) ----------
+def create_restock(s: Session, sent_by: str, vendor: str, lines: list[dict], note: str = "") -> dict:
+    ro = RestockOrder(vendor=vendor, items_json=[{"product": ln["name"], "qty": ln["qty"]} for ln in lines],
+                      note=note[:300], sent_by=sent_by)
+    s.add(ro)
+    s.flush()
+    return {"restock_id": ro.id}
+
+
+def set_restock_reference(s: Session, restock_id: int, reference: str) -> None:
+    s.execute(update(RestockOrder).where(RestockOrder.id == restock_id).values(reference=reference))
+
+
+def list_restock(s: Session, limit: int = 10) -> list[dict]:
+    rows = s.scalars(select(RestockOrder).order_by(RestockOrder.id.desc()).limit(min(limit, MAX_ROWS)))
+    return [{"restock_id": r.id, "vendor": r.vendor, "reference": r.reference, "items": r.items_json,
+             "note": r.note, "status": r.status, "sent_by": r.sent_by, "created": r.created_at.date().isoformat()}
+            for r in rows]
 
 
 # ---------- notifications (customer-facing, own account only) ----------

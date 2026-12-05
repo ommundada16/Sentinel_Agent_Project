@@ -151,6 +151,16 @@ class GroqProvider:
                 "tools": fn_tools, "tool_choice": "auto", "max_tokens": 1024}
         for attempt in range(3):  # WHY retry: the free tier rate-limits (429); a short wait usually clears it
             r = httpx.post(self.URL, timeout=60, headers={"Authorization": f"Bearer {self.api_key}"}, json=body)
+            if r.status_code == 400 and "tool_use_failed" in r.text and attempt < 2:
+                # The model wrote a malformed tool call (wrong argument names). Tell it once and let it retry.
+                try:
+                    why = r.json()["error"]["message"][:400]
+                except Exception:
+                    why = "arguments did not match the schema"
+                body["messages"] = [*body["messages"], {"role": "system", "content":
+                    f"Your last tool call was rejected: {why} Call the tool again using EXACTLY the parameter "
+                    "names from its schema."}]
+                continue
             if r.status_code not in (429, 500, 502, 503) or attempt == 2:
                 break
             time.sleep(min(float(r.headers.get("retry-after", 2)), 8))

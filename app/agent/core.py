@@ -22,13 +22,14 @@ from app.config import Settings, get_settings
 from app.data import db
 from app.data import repository as repo
 from app.mcp_server.client import ToolExecutor
+from app.services import vendor
 
 SYSTEM_PROMPT = (Path(__file__).parent.parent / "prompts" / "system.txt").read_text(encoding="utf-8")
 
 ROLE_BLURB = {
     "customer": "Shopper. Can browse products, read store policies, place orders (after a Confirm click), and see "
                 "or raise requests about ONLY their own orders. Cannot see anyone else's data or any admin information.",
-    "admin": "Store admin. Can see which support requests need resolving (request number, issue, order number, "
+    "admin": "Store admin. Can restock from the vendor (after a Confirm click), see which support requests need resolving (request number, issue, order number, "
              "customer first name only), resolve them after a Confirm click, and check low stock. Cannot see "
              "customers' personal or payment details.",
 }
@@ -75,6 +76,11 @@ def describe_action(tool: str, args: dict) -> str | None:
         total = sum(ln["price_cents"] * ln["qty"] for ln in lines)
         return (f"Place order: {', '.join(str(ln['qty']) + ' x ' + ln['name'] for ln in lines)}. "
                 f"Total {repo._money(total)}.")
+    if tool == "request_restock":
+        with db.session_scope() as s:
+            lines = repo.resolve_product_lines(s, args["items"])
+        return (f"Ask {vendor.VENDOR_NAME} to deliver: {', '.join(str(ln['qty']) + ' x ' + ln['name'] for ln in lines)}."
+                + (f" Note: {args['note']}" if args.get("note") else ""))
     if tool != "resolve_request":
         return None
     with db.session_scope() as s:

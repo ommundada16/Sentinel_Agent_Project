@@ -46,6 +46,20 @@ class PlaceOrderArgs(_Args):
     items: list[OrderLine] = Field(min_length=1, max_length=10)
 
 
+class RestockLine(_Args):
+    product: str = Field(min_length=2, max_length=60, description="Product name, e.g. 'Strawberries'")
+    qty: int = Field(ge=1, le=500, description="How many units to order from the vendor")
+
+
+class RestockArgs(_Args):
+    items: list[RestockLine] = Field(min_length=1, max_length=10)
+    note: str = Field(default="", max_length=200, description="Optional message for the vendor")
+
+
+class ListRestockArgs(_Args):
+    limit: int = Field(default=5, ge=1, le=10)
+
+
 class ListMyOrdersArgs(_Args):
     limit: int = Field(default=5, ge=1, le=10)
 
@@ -120,6 +134,10 @@ TOOL_SPECS: dict[str, ToolSpec] = {s.name: s for s in [
              frozenset({A})),
     ToolSpec("resolve_request", "Mark a support request resolved with a note. Needs the admin's Confirm click.",
              ResolveRequestArgs, frozenset({A}), write=True, confirm=True),
+    ToolSpec("request_restock", "Send a restock order to the vendor: product names and quantities. "
+             "The admin must press Confirm before it is sent.", RestockArgs, frozenset({A}), write=True, confirm=True),
+    ToolSpec("list_restock_orders", "List the restock orders already sent to the vendor.", ListRestockArgs,
+             frozenset({A})),
     ToolSpec("low_stock", "List products that are running low in stock.", NoArgs, frozenset({A})),
 ]}
 
@@ -127,9 +145,26 @@ TOOL_SPECS: dict[str, ToolSpec] = {s.name: s for s in [
 ALLOWED_TOOLS = frozenset(TOOL_SPECS)
 
 
+def _inline_refs(schema: dict) -> dict:
+    """Replace $ref/$defs with the definitions themselves. Some models mangle argument names (product_name,
+    quantity) when a nested object is only reachable through a $ref, so show them the full shape in place."""
+    defs = schema.get("$defs", {})
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "$ref" in node:
+                return walk(defs[node["$ref"].split("/")[-1]])
+            return {k: walk(v) for k, v in node.items() if k != "$defs"}
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        return node
+
+    return walk(schema)
+
+
 def llm_tool_definitions(role: str | None = None) -> list[dict]:
     """Only tools the role may use are even shown to the model (least privilege)."""
     return [
-        {"name": t.name, "description": t.description, "input_schema": t.args_model.model_json_schema()}
+        {"name": t.name, "description": t.description, "input_schema": _inline_refs(t.args_model.model_json_schema())}
         for t in TOOL_SPECS.values() if role is None or role in t.roles
     ]

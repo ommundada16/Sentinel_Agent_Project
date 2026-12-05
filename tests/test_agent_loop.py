@@ -246,3 +246,25 @@ def test_old_tool_results_are_not_reused_in_a_new_turn(seeded):
     agent.chat("s1", "my orders?", YASH)
     agent.chat("s1", "and now?", YASH)
     assert all(m["role"] != "tool" and not m.get("tool_calls") for m in llm.calls[-1])
+
+
+def test_admin_restock_needs_confirm_and_customers_never_see_the_tool(seeded):
+    agent, llm = make([
+        {"tools": [{"name": "request_restock", "args": {"items": [{"product": "strawberries", "qty": 40}]}}]},
+        {"text": "Sent."},
+    ])
+    r = agent.chat("r1", "tell the vendor I need 40 strawberries", ADMIN)
+    assert r.pending_approval and "40 x Strawberries" in r.pending_approval["summary"]
+    with db.session_scope() as s:
+        assert repo.list_restock(s) == []  # nothing sent before Confirm
+    with pytest.raises(PermissionError):
+        agent.resolve_approval(r.pending_approval["id"], "approve", YASH)
+    agent.resolve_approval(r.pending_approval["id"], "approve", ADMIN)
+    with db.session_scope() as s:
+        assert repo.list_restock(s)[0]["items"] == [{"product": "Strawberries", "qty": 40}]
+    from app.agent.schemas import llm_tool_definitions
+
+    assert "request_restock" not in {t["name"] for t in llm_tool_definitions("customer")}
+    denied, _ = make([{"tools": [{"name": "request_restock", "args": {"items": [{"product": "milk", "qty": 5}]}}]},
+                      {"text": "no"}])
+    assert denied.chat("r2", "restock milk", YASH).pending_approval is None
