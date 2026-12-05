@@ -9,13 +9,8 @@ class Settings(BaseSettings):
 
     # WHY sqlite default: zero-setup local run; production/CI use Postgres via DATABASE_URL.
     database_url: str = "sqlite:///./sentinel.db"
-    llm_provider: str = "anthropic"
-    anthropic_api_key: str = ""
-    anthropic_model: str = "claude-sonnet-5-5"
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
-    ollama_url: str = "http://localhost:11434"
-    ollama_model: str = "llama3.1"
     embedding_provider: str = "hash"
     tool_transport: str = "mcp"
     max_steps: int = 8

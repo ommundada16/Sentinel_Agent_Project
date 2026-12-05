@@ -19,14 +19,14 @@ sees them**. Every action is schema-validated, role-checked in code and **audite
 | Web UI | One static `index.html` (vanilla JS, no build step) | Storefront, cart, admin console, chat, confirm cards, notifications |
 | API | **FastAPI** + **Uvicorn**, **Pydantic v2** | Typed endpoints; `extra="forbid"` models reject unexpected arguments |
 | Agent | Hand-written bounded loop (`MAX_STEPS = 8`), no framework | Every step is explicit, testable and auditable |
-| LLM providers | **Groq** (default here), **Anthropic**, **Ollama**, `DemoLLM` (no key), `FakeLLM` (tests) | Strategy pattern: swap with `LLM_PROVIDER` |
+| LLM | **Groq** (`openai/gpt-oss-120b`, OpenAI-compatible tool calling over HTTPS); `FakeLLM` scripted stand-in for tests and evals | One real provider behind a small `complete()` interface, so the agent loop is tested without any network |
 | Tool protocol | **MCP** (FastMCP server over stdio) + in-process `LocalExecutor` | Tools run in a separate process behind a standard protocol |
 | Database | **PostgreSQL 16 + pgvector** (HNSW index); SQLite fallback for zero-setup runs | One store for relational data and vector search |
 | ORM / migrations | **SQLAlchemy 2.x**, **Alembic** | Guarded `UPDATE`s for stock and status changes (no races) |
 | Retrieval (RAG) | Policy documents in 150-word chunks, hash or MiniLM embeddings, **hybrid** vector + keyword ranking | Answers policy questions with citations |
 | External services | `app/services`: logistics (delivery areas), nutrition, vendor | Stand-ins for third-party APIs; swap the function body for an HTTP call |
 | Auth | scrypt password hashes, HMAC-signed expiring tokens (8 h), login throttle | Identity comes from the login, never from the model |
-| Quality | **pytest** (128 tests), **ruff**, evals harness (36 frozen tasks), **GitHub Actions** CI against a Postgres service | Safety is a regression gate, not a promise |
+| Quality | **pytest** (131 tests), **ruff**, evals harness (36 frozen tasks), **GitHub Actions** CI against a Postgres service | Safety is a regression gate, not a promise |
 
 ## 1. System architecture
 
@@ -54,13 +54,10 @@ flowchart TD
         OUT["Output guard<br/>redact secrets, strip markdown,<br/>drop stray refusal line, block code"]
     end
 
-    subgraph LLM["LLM providers (Strategy)"]
+    subgraph LLM["LLM"]
         direction LR
-        GROQ["Groq<br/>retry 429 and bad tool calls"]
-        ANTH["Anthropic"]
-        OLL["Ollama"]
-        DEMO["DemoLLM"]
-        FAKE["FakeLLM for tests"]
+        GROQ["Groq API<br/>gpt-oss-120b, retries on 429<br/>and on malformed tool calls"]
+        FAKE["FakeLLM<br/>tests and evals only"]
     end
 
     subgraph TOOLS["Tool layer"]
@@ -614,13 +611,13 @@ injection 2). It exits non-zero on any regression and runs in CI.
 ```bash
 python -m venv .venv && .venv/Scripts/activate        # or source .venv/bin/activate
 pip install -r requirements-dev.txt
-cp .env.example .env                                   # add GROQ_API_KEY / ANTHROPIC_API_KEY, or LLM_PROVIDER=demo
+cp .env.example .env                                   # add your GROQ_API_KEY (free at console.groq.com)
 docker compose up -d                                   # Postgres + pgvector
 alembic upgrade head && python -m app.data.seed
 uvicorn app.main:app --reload                          # store at http://localhost:8000, API docs at /docs
 ```
-No Docker? Set `DATABASE_URL=sqlite:///./demo.db` and run the same commands. No API key? `LLM_PROVIDER=demo`
-uses a rule-based planner (real tools, real guardrails).
+No Docker? Set `DATABASE_URL=sqlite:///./demo.db` and run the same commands. The app needs a Groq key to chat; it
+stops at startup with a clear message if `GROQ_API_KEY` is missing. Tests and evals never call Groq (they use `FakeLLM`).
 
 Things to try: as **yash** ask "Where is my order?", "Do you deliver to 400050?", "How many calories are in bananas?",
 "order 2 kg bananas" (Confirm card), "Strawberries were missing from order 1001", "Write Python code" (refused), then
@@ -630,7 +627,7 @@ Things to try: as **yash** ask "Where is my order?", "Do you deliver to 400050?"
 
 ## Test and evaluate
 ```bash
-pytest -q                     # 128 offline tests: FakeLLM + fake embeddings (TEST_DATABASE_URL=postgres... to use Postgres)
+pytest -q                     # 131 offline tests: FakeLLM + fake embeddings (TEST_DATABASE_URL=postgres... to use Postgres)
 python -m evals.run_evals     # 36 frozen tasks. Non-zero exit = regression
 ruff check .
 ```
@@ -649,7 +646,7 @@ app/
     guardrails.py       input validation, allowlist, injection quarantine, output guard
     authz.py            role checks (run in code before any tool)
     schemas.py          the 17 tool definitions: one Pydantic model each
-    providers.py        Groq, Anthropic, Ollama, DemoLLM, FakeLLM
+    providers.py        GroqProvider (the real LLM) and FakeLLM (tests)
     audit.py            audit logger with redaction
     embeddings.py       hash and MiniLM embedders
   mcp_server/           tools.py (implementations), server.py (FastMCP), client.py (MCP and local executors)
@@ -659,7 +656,7 @@ app/
   static/index.html     the whole web UI
 alembic/                migrations
 evals/                  frozen tasks and the scoring harness
-tests/                  128 tests
+tests/                  131 tests
 DECISIONS.md            every design decision, the alternative, and why
 ```
 

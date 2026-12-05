@@ -6,7 +6,7 @@ Each entry: what we chose, the alternative, and why.
 |---|---|---|---|
 | 1 | Hand-written agent loop (`app/agent/core.py`) | LangChain / LangGraph | Every step is visible and explainable; simple composable patterns beat hidden abstraction. |
 | 2 | Tools served by an MCP server over stdio | Direct Python calls | Decouples capabilities from reasoning; a reviewer can audit tools alone. |
-| 3 | LLM Strategy (`providers.py`): Anthropic, Ollama, FakeLLM | One hardcoded SDK | No lock-in; deterministic, free tests and evals via FakeLLM. |
+| 3 | One real provider, Groq, behind a small `complete()` interface; `FakeLLM` for tests (Anthropic, Ollama and the keyless demo planner were removed) | Several providers kept around | Only Groq is used, so the others were dead code to maintain. The interface stays, so a new provider is one class, and tests and evals stay deterministic and free via FakeLLM. |
 | 4 | Pydantic models are the single source for LLM tool schemas AND validation (`extra="forbid"`) | Trusting raw model JSON | Hallucinated/malformed calls are rejected and the error is fed back so the model can self-correct. |
 | 5 | Access decisions (who may use which tool, whose data a query may touch) in deterministic code | Letting the LLM decide | Correct, explainable, testable. The model surfaces the result, never makes the decision. |
 | 6 | Writes that change store state on behalf of the admin (`resolve_request`) need a one-click Confirm; default-deny, atomic resolve | Console prompt / fail-open | Governance must fail closed. Only an exact `approve` runs the action; a conditional `UPDATE` stops double confirmation. |
