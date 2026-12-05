@@ -16,7 +16,7 @@ sees them**. Every action is schema-validated, role-checked in code and **audite
 
 | Layer | Technology | Why it is here |
 |---|---|---|
-| Web UI | One static `index.html` (vanilla JS, no build step) | Storefront, cart, admin console, chat, confirm cards, notifications |
+| Web UI | Static `index.html` + `style.css` + `app.js` (vanilla JS, no build step) | Storefront, cart, admin console, chat, confirm cards, notifications |
 | API | **FastAPI** + **Uvicorn**, **Pydantic v2** | Typed endpoints; `extra="forbid"` models reject unexpected arguments |
 | Agent | Hand-written bounded loop (`MAX_STEPS = 8`), no framework | Every step is explicit, testable and auditable |
 | LLM | **Groq** (`openai/gpt-oss-120b`, OpenAI-compatible tool calling over HTTPS); `FakeLLM` scripted stand-in for tests and evals | One real provider behind a small `complete()` interface, so the agent loop is tested without any network |
@@ -653,7 +653,9 @@ app/
   data/                 models.py, repository.py (all DB access), db.py, seed.py, ingest.py, corpus/ (policy documents)
   services/             logistics, nutrition, vendor stand-ins and their JSON data
   prompts/system.txt    the assistant's rules
-  static/index.html     the whole web UI
+  static/index.html     page structure
+  static/style.css      styles
+  static/app.js         web UI logic
 alembic/                migrations
 evals/                  frozen tasks and the scoring harness
 tests/                  131 tests

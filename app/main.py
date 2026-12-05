@@ -10,6 +10,7 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import auth
@@ -86,9 +87,13 @@ def _me(p: Principal) -> dict:
     return {"username": p.username, "display_name": p.display_name, "role": p.role}
 
 
+STATIC_DIR = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")  # style.css and app.js
+
+
 @app.get("/", include_in_schema=False)
 def ui():
-    return FileResponse(Path(__file__).parent / "static" / "index.html")
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/health")

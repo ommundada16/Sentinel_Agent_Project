@@ -18,7 +18,6 @@ from app.data import db
 from app.data import repository as repo
 
 TOKEN_TTL_SECONDS = 8 * 3600
-ROLES = ("customer", "admin")
 _RUNTIME_SECRET = secrets.token_hex(32)  # used when SECRET_KEY is not configured (tokens die on restart)
 _failed: dict[str, list[float]] = {}  # username -> recent failed-login timestamps (in-memory throttle)
 MAX_FAILS, FAIL_WINDOW = 5, 60
