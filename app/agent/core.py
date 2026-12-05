@@ -81,6 +81,13 @@ def describe_action(tool: str, args: dict) -> str | None:
             lines = repo.resolve_product_lines(s, args["items"])
         return (f"Ask {vendor.VENDOR_NAME} to deliver: {', '.join(str(ln['qty']) + ' x ' + ln['name'] for ln in lines)}."
                 + (f" Note: {args['note']}" if args.get("note") else ""))
+    if tool == "receive_restock":
+        with db.session_scope() as s:
+            ro = repo.get_restock(s, args["restock_id"])
+        if not ro or ro["status"] != "sent":
+            raise repo.OrderError("That restock order does not exist or was already received.")
+        return (f"Mark restock {ro['reference']} as delivered and add to stock: "
+                f"{', '.join(str(i['qty']) + ' x ' + i['product'] for i in ro['items'])}.")
     if tool != "resolve_request":
         return None
     with db.session_scope() as s:

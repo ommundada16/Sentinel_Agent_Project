@@ -259,11 +259,34 @@ def resolve_request(s: Session, request_id: int, note: str, resolved_by: str) ->
 
 # ---------- restock orders to the vendor (admin) ----------
 def create_restock(s: Session, sent_by: str, vendor: str, lines: list[dict], note: str = "") -> dict:
-    ro = RestockOrder(vendor=vendor, items_json=[{"product": ln["name"], "qty": ln["qty"]} for ln in lines],
+    ro = RestockOrder(vendor=vendor, items_json=[{"product": ln["name"], "qty": ln["qty"], "product_id": ln["product_id"]} for ln in lines],
                       note=note[:300], sent_by=sent_by)
     s.add(ro)
     s.flush()
     return {"restock_id": ro.id}
+
+
+def get_restock(s: Session, restock_id: int) -> dict | None:
+    r = s.get(RestockOrder, restock_id)
+    return None if not r else {"restock_id": r.id, "reference": r.reference, "status": r.status, "items": r.items_json}
+
+
+def receive_restock(s: Session, restock_id: int, received_by: str) -> dict | None:
+    """The vendor delivered: stock goes up. Guarded UPDATE (sent -> received) so a delivery can be booked only once
+    even if two admins click at the same moment, and in the same transaction as the stock increase."""
+    res = s.execute(update(RestockOrder).where(RestockOrder.id == restock_id, RestockOrder.status == "sent")
+                    .values(status="received"))
+    if res.rowcount != 1:
+        return None
+    ro = s.get(RestockOrder, restock_id)
+    added = []
+    for it in ro.items_json:
+        pid = it.get("product_id") or s.scalar(select(Product.id).where(func.lower(Product.name) == it["product"].lower()))
+        if pid:
+            s.execute(update(Product).where(Product.id == pid).values(stock=Product.stock + int(it["qty"])))
+            added.append({"product": it["product"], "qty": it["qty"]})
+    return {"restock_id": restock_id, "reference": ro.reference, "status": "received", "stock_added": added,
+            "received_by": received_by}
 
 
 def set_restock_reference(s: Session, restock_id: int, reference: str) -> None:

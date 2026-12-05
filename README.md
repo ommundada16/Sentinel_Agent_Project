@@ -27,7 +27,7 @@ Everything except the product list and `/health` needs a login. Demo accounts (p
 | Login | Person | Role | Chatbot can |
 |---|---|---|---|
 | yash, anita, ravi | Customers | customer | Search products, answer store-policy questions, check delivery to a pincode, look up nutrition facts, place an order (after a Confirm click), show **their own** orders and requests, create a request (missing/damaged/late item, refund) |
-| admin | Sam Carter | admin | Send a restock order to the vendor (after a Confirm click), list open requests, find requests by customer name, show low stock, resolve a request (after a Confirm click). Sees request id, issue, order id, status and the customer's **first name only** |
+| admin | Sam Carter | admin | Send a restock order to the vendor and mark it received so stock goes up (each after a Confirm click), list open requests, find requests by customer name, show low stock, resolve a request (after a Confirm click). Sees request id, issue, order id, status and the customer's **first name only** |
 
 Nobody is ever asked "What is your ID?": the server knows who is logged in and injects it into every tool call.
 
@@ -42,7 +42,7 @@ notification (Notifications tab, unread count). The chatbot never reuses old too
 | Returns, delivery rules | `search_store_policies` | policy documents (pgvector RAG) |
 | Do you deliver to 400050? | `check_delivery_area` | logistics service (`app/services`) |
 | Calories in bananas? | `get_nutrition` | nutrition service (`app/services`) |
-| Restock from the vendor | `request_restock`, `list_restock_orders` | store database + vendor service (`app/services/vendor.py`) |
+| Restock from the vendor | `request_restock`, `receive_restock`, `list_restock_orders` | store database + vendor service (`app/services/vendor.py`) |
 | My orders / requests | order and request tools | store database, scoped to the login |
 
 The two services read JSON files today; replace the function body with an HTTP call to use a real provider.

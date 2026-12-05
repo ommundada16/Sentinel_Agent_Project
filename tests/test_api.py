@@ -140,3 +140,15 @@ def test_restock_panel_is_admin_only(seeded):
     c = client_with([])
     assert c.get("/admin/restock", headers=login(c, "yash")).status_code == 403
     assert c.get("/admin/restock", headers=login(c, "admin")).json() == []
+
+
+def test_restock_panel_receive_button_adds_stock_once(seeded):
+    from app.mcp_server import tools
+
+    c = client_with([])
+    rid = tools.request_restock([{"product": "milk", "qty": 10}], actor_id=1, actor_role="admin")["restock_id"]
+    assert c.post(f"/admin/restock/{rid}/receive", headers=login(c, "yash")).status_code == 403
+    admin = login(c, "admin")
+    assert c.post(f"/admin/restock/{rid}/receive", headers=admin).json()["status"] == "received"
+    assert c.post(f"/admin/restock/{rid}/receive", headers=admin).status_code == 404
+    assert c.get("/products?query=milk").json()["products"][0]["stock"] == 110

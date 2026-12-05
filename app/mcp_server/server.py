@@ -21,6 +21,10 @@ def request_restock(items: list[dict], note: str = '', actor_id: int = 0, actor_
     return tools.request_restock(items, note, actor_id, actor_role)
 
 @mcp.tool()
+def receive_restock(restock_id: int, actor_id: int = 0, actor_role: str = '') -> dict:
+    return tools.receive_restock(restock_id, actor_id, actor_role)
+
+@mcp.tool()
 def list_restock_orders(limit: int = 5, actor_id: int = 0, actor_role: str = '') -> dict:
     return tools.list_restock_orders(limit, actor_id, actor_role)
 

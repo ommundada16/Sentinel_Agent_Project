@@ -89,3 +89,23 @@ def test_restock_tools_are_admin_only_and_record_the_order(seeded):
     assert "error" in tools.request_restock([{"product": "unicorn steak", "qty": 5}], actor_id=1, actor_role="admin")
     listed = tools.list_restock_orders(actor_id=1, actor_role="admin")["restock_orders"]
     assert len(listed) == 1 and listed[0]["note"] == "urgent" and listed[0]["reference"] == out["reference"]
+
+
+def test_receiving_a_restock_adds_stock_exactly_once(seeded):
+    from app.data import db
+    from app.data import repository as repo
+
+    out = tools.request_restock([{"product": "strawberries", "qty": 40}, {"product": "croissants", "qty": 30}],
+                                actor_id=1, actor_role="admin")
+    with db.session_scope() as s:
+        before = (repo.get_product(s, 4)["stock"], repo.get_product(s, 16)["stock"])
+    assert "error" in tools.receive_restock(out["restock_id"], actor_id=2, actor_role="customer")
+    done = tools.receive_restock(out["restock_id"], actor_id=1, actor_role="admin")
+    assert done["status"] == "received" and {"product": "Strawberries", "qty": 40} in done["stock_added"]
+    with db.session_scope() as s:
+        assert (repo.get_product(s, 4)["stock"], repo.get_product(s, 16)["stock"]) == (before[0] + 40, before[1] + 30)
+    assert "error" in tools.receive_restock(out["restock_id"], actor_id=1, actor_role="admin")  # not twice
+    with db.session_scope() as s:
+        assert repo.get_product(s, 4)["stock"] == before[0] + 40
+        assert repo.list_restock(s)[0]["status"] == "received"
+    assert "error" in tools.receive_restock(999, actor_id=1, actor_role="admin")

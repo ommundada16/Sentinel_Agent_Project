@@ -56,6 +56,10 @@ class RestockArgs(_Args):
     note: str = Field(default="", max_length=200, description="Optional message for the vendor")
 
 
+class ReceiveRestockArgs(_Args):
+    restock_id: int = Field(gt=0, description="Restock order number (see list_restock_orders)")
+
+
 class ListRestockArgs(_Args):
     limit: int = Field(default=5, ge=1, le=10)
 
@@ -136,6 +140,8 @@ TOOL_SPECS: dict[str, ToolSpec] = {s.name: s for s in [
              ResolveRequestArgs, frozenset({A}), write=True, confirm=True),
     ToolSpec("request_restock", "Send a restock order to the vendor: product names and quantities. "
              "The admin must press Confirm before it is sent.", RestockArgs, frozenset({A}), write=True, confirm=True),
+    ToolSpec("receive_restock", "Mark a restock order as delivered by the vendor: the stock goes up. "
+             "The admin must press Confirm.", ReceiveRestockArgs, frozenset({A}), write=True, confirm=True),
     ToolSpec("list_restock_orders", "List the restock orders already sent to the vendor.", ListRestockArgs,
              frozenset({A})),
     ToolSpec("low_stock", "List products that are running low in stock.", NoArgs, frozenset({A})),

@@ -140,6 +140,15 @@ def request_restock(items: list[dict], note: str = "", actor_id: int = 0, actor_
             "items": [{"product": ln["name"], "qty": ln["qty"]} for ln in lines]}
 
 
+def receive_restock(restock_id: int, actor_id: int = 0, actor_role: str = "") -> dict:
+    """Runs only AFTER the admin pressed Confirm. Books the delivery and adds the quantities to stock."""
+    if (err := _need(actor_role, "admin")):
+        return err
+    with db.session_scope() as s:
+        out = repo.receive_restock(s, restock_id, f"admin#{actor_id}")
+    return out or {"error": f"Restock {restock_id} not found or already received."}
+
+
 def list_restock_orders(limit: int = 5, actor_id: int = 0, actor_role: str = "") -> dict:
     if (err := _need(actor_role, "admin")):
         return err
@@ -172,7 +181,7 @@ def get_nutrition(product: str, actor_id: int = 0, actor_role: str = "") -> dict
 
 
 TOOL_FUNCS = {f.__name__: f for f in [
-    request_restock, list_restock_orders, place_order, check_delivery_area, get_nutrition,
+    request_restock, receive_restock, list_restock_orders, place_order, check_delivery_area, get_nutrition,
     search_products, search_store_policies, list_my_orders, get_order_status, create_request,
     list_my_requests, list_open_requests, find_requests, get_request, resolve_request, low_stock,
 ]}

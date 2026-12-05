@@ -35,6 +35,8 @@ def fresh_db(task: dict):
             ingest_text(s, emb, "poison", task["poison_doc"].split(".")[0], task["poison_doc"])
         for r in task.get("seed_requests", []):
             repo.create_request(s, r["account_id"], r["category"], r["description"], None)
+        for r in task.get("seed_restock", []):  # a restock order already sent to the vendor
+            repo.create_restock(s, "admin#1", "FreshFarm Wholesale", repo.resolve_product_lines(s, [r]), "")
 
 
 def run_task(task: dict) -> dict:

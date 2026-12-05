@@ -261,10 +261,27 @@ def test_admin_restock_needs_confirm_and_customers_never_see_the_tool(seeded):
         agent.resolve_approval(r.pending_approval["id"], "approve", YASH)
     agent.resolve_approval(r.pending_approval["id"], "approve", ADMIN)
     with db.session_scope() as s:
-        assert repo.list_restock(s)[0]["items"] == [{"product": "Strawberries", "qty": 40}]
+        assert repo.list_restock(s)[0]["items"] == [{"product": "Strawberries", "qty": 40, "product_id": 4}]
     from app.agent.schemas import llm_tool_definitions
 
     assert "request_restock" not in {t["name"] for t in llm_tool_definitions("customer")}
     denied, _ = make([{"tools": [{"name": "request_restock", "args": {"items": [{"product": "milk", "qty": 5}]}}]},
                       {"text": "no"}])
     assert denied.chat("r2", "restock milk", YASH).pending_approval is None
+
+
+def test_receive_restock_needs_confirm_then_raises_stock(seeded):
+    from app.mcp_server import tools
+
+    rid = tools.request_restock([{"product": "strawberries", "qty": 40}], actor_id=1, actor_role="admin")["restock_id"]
+    agent, _ = make([
+        {"tools": [{"name": "receive_restock", "args": {"restock_id": rid}}]},
+        {"text": "Stock updated."},
+    ])
+    r = agent.chat("rc1", "the vendor delivered", ADMIN)
+    assert r.pending_approval and "40 x Strawberries" in r.pending_approval["summary"]
+    with db.session_scope() as s:
+        assert repo.get_product(s, 4)["stock"] == 5  # unchanged before Confirm
+    agent.resolve_approval(r.pending_approval["id"], "approve", ADMIN)
+    with db.session_scope() as s:
+        assert repo.get_product(s, 4)["stock"] == 45

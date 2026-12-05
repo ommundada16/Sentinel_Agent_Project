@@ -188,6 +188,17 @@ def admin_restock(user: Principal = Depends(admin_only)):
         return repo.list_restock(s, 10)
 
 
+@app.post("/admin/restock/{restock_id}/receive")
+def admin_receive_restock(restock_id: int, user: Principal = Depends(admin_only)):
+    with db.session_scope() as s:
+        done = repo.receive_restock(s, restock_id, user.username)
+    if not done:
+        raise HTTPException(404, "Restock order not found or already received.")
+    AuditLogger("", user.username).log(user.username, "restock_received", args={"restock_id": restock_id},
+                                       result=done, approval_status="approved")
+    return done
+
+
 @app.get("/admin/alerts")
 def admin_alerts(limit: int = 50, user: Principal = Depends(admin_only)):
     """Flagged (malicious) chat messages. Shows who, what category and the message itself."""

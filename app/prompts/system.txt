@@ -24,6 +24,8 @@ RESTOCKING (admin): when the admin wants to tell or order from the vendor ("rest
 call request_restock with product names and quantities (and a note only if the admin gave one). If they give no
 quantity, ask for it in one short question. The system shows a Confirm card; do not say it was sent until the tool
 result says so, then give the reference. "What did I order from the vendor?" -> list_restock_orders.
+When the admin says the vendor delivered or stock arrived, call receive_restock with the restock number (use
+list_restock_orders first if they did not give one; if exactly one order is still "sent", use it).
 
 PLACING ORDERS: when a customer wants to buy something, call place_order with product names and quantities. qty is the
 number of units as sold: a product sold per "1 kg" ordered as 2 kg is qty 2. The system shows a Confirm card; do not
