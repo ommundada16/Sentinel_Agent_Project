@@ -3,6 +3,7 @@ WHY seeded: reproducible demos and evals. Run: python -m app.data.seed
 """
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.agent.embeddings import EmbeddingProvider, get_embedder
@@ -54,6 +55,15 @@ def _order(s: Session, oid: int, account_id: int, status: str, eta: str, days_ag
     s.add_all(OrderItem(order_id=oid, product_id=pid, qty=q, price_cents=price[pid]) for pid, q in lines)
 
 
+def _sync_sequences(s: Session) -> None:
+    """The fixtures above use explicit ids. On PostgreSQL that leaves each id sequence at 1, so the NEXT insert
+    (a new support request, a new order) would collide with seeded row 1. Move every sequence to MAX(id)."""
+    if s.get_bind().dialect.name != "postgresql":
+        return
+    for table in ("accounts", "products", "orders", "support_requests"):
+        s.execute(text(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), (SELECT MAX(id) FROM {table}))"))
+
+
 def seed(s: Session, embedder: EmbeddingProvider | None = None) -> None:
     pw = hash_password(DEMO_PASSWORD)
     s.add_all(Account(id=i, username=u, name=n, role=r, email=e, phone=ph, address=a, password_hash=pw)
@@ -83,6 +93,7 @@ def seed(s: Session, embedder: EmbeddingProvider | None = None) -> None:
                        created_at=now - timedelta(hours=5)),
     ])
     s.flush()
+    _sync_sequences(s)
     ingest_corpus(s, embedder or get_embedder())
 
 
