@@ -16,6 +16,7 @@ from app.data.models import (
     AuditLog,
     ChatSession,
     DocChunk,
+    Notification,
     Order,
     OrderItem,
     PendingApproval,
@@ -218,15 +219,75 @@ def count_open_requests(s: Session) -> int:
     return s.scalar(select(func.count()).select_from(SupportRequest).where(SupportRequest.status == "open")) or 0
 
 
+def _refund_order(s: Session, order_id: int) -> str | None:
+    """Approving a refund changes the ORDER too, so the customer's Orders screen matches the request.
+    Not yet delivered -> cancelled and the stock goes back on the shelf; already delivered -> refunded."""
+    o = s.get(Order, order_id)
+    if not o or o.status in ("cancelled", "refunded"):
+        return None
+    if o.status in ("placed", "packed"):
+        for it in s.scalars(select(OrderItem).where(OrderItem.order_id == order_id)):
+            s.execute(update(Product).where(Product.id == it.product_id).values(stock=Product.stock + it.qty))
+        o.status = "cancelled"
+    else:
+        o.status = "refunded"
+    s.flush()
+    return o.status
+
+
 def resolve_request(s: Session, request_id: int, note: str, resolved_by: str) -> dict | None:
-    """Guarded UPDATE: only an open request can be resolved, and only once."""
+    """Guarded UPDATE: only an open request can be resolved, and only once. Also updates the order for a
+    refund and leaves a notification for the customer (one transaction, so they cannot disagree)."""
     res = s.execute(update(SupportRequest)
                     .where(SupportRequest.id == request_id, SupportRequest.status == "open")
                     .values(status="resolved", resolution_note=note.strip()[:500], resolved_by=resolved_by,
                             resolved_at=datetime.now(UTC)))
     if res.rowcount != 1:
         return None
-    return {"request_id": request_id, "status": "resolved"}
+    r = s.get(SupportRequest, request_id)
+    out = {"request_id": request_id, "status": "resolved"}
+    msg = f"Your request {request_id} ({r.category.replace('_', ' ')}) was resolved: {r.resolution_note}."
+    if r.category == "refund" and r.order_id:
+        new_status = _refund_order(s, r.order_id)
+        if new_status:
+            out["order_status"] = new_status
+            msg += f" Order {r.order_id} is now {new_status}."
+    s.add(Notification(account_id=r.account_id, message=msg))
+    return out
+
+
+# ---------- notifications (customer-facing, own account only) ----------
+def list_notifications(s: Session, account_id: int, limit: int = 20) -> list[dict]:
+    rows = s.scalars(select(Notification).where(Notification.account_id == account_id)
+                     .order_by(Notification.id.desc()).limit(min(limit, MAX_ROWS)))
+    return [{"id": n.id, "message": n.message, "read": n.read, "created_at": n.created_at.isoformat()} for n in rows]
+
+
+def count_unread(s: Session, account_id: int) -> int:
+    return s.scalar(select(func.count()).select_from(Notification)
+                    .where(Notification.account_id == account_id, Notification.read.is_(False))) or 0
+
+
+def mark_notifications_read(s: Session, account_id: int) -> None:
+    s.execute(update(Notification).where(Notification.account_id == account_id).values(read=True))
+
+
+def resolve_product_lines(s: Session, items: list[dict]) -> list[dict]:
+    """Turn what the customer SAID ('bananas', 2) into real products. Exact name first, then one unambiguous match."""
+    lines = []
+    for it in items:
+        name = it["product"].strip().lower()
+        rows = list(s.scalars(select(Product).where(func.lower(Product.name) == name)))
+        if not rows:
+            rows = list(s.scalars(select(Product).where(func.lower(Product.name).like(f"%{name.rstrip('s')}%"))))
+        if not rows:
+            raise OrderError(f"We do not sell '{it['product']}'.")
+        if len(rows) > 1:
+            raise OrderError(f"Several products match '{it['product']}': {', '.join(p.name for p in rows)}. Which one?")
+        p = rows[0]
+        lines.append({"product_id": p.id, "qty": int(it["qty"]), "name": p.name, "price_cents": p.price_cents,
+                      "stock": p.stock})
+    return lines
 
 
 # ---------- vector search ----------

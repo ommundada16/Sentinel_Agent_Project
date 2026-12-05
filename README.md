@@ -26,10 +26,14 @@ Everything except the product list and `/health` needs a login. Demo accounts (p
 
 | Login | Person | Role | Chatbot can |
 |---|---|---|---|
-| yash, anita, ravi | Customers | customer | Search products, answer store-policy questions, check delivery to a pincode, look up nutrition facts, show **their own** orders and requests, create a request (missing/damaged/late item, refund) |
+| yash, anita, ravi | Customers | customer | Search products, answer store-policy questions, check delivery to a pincode, look up nutrition facts, place an order (after a Confirm click), show **their own** orders and requests, create a request (missing/damaged/late item, refund) |
 | admin | Sam Carter | admin | List open requests, find requests by customer name, show low stock, resolve a request (after a Confirm click). Sees request id, issue, order id, status and the customer's **first name only** |
 
 Nobody is ever asked "What is your ID?": the server knows who is logged in and injects it into every tool call.
+
+## What the admin does reaches the customer
+Resolving a refund request cancels the order (stock goes back) or marks a delivered order refunded, and the customer gets a
+notification (Notifications tab, unread count). The chatbot never reuses old tool results, so answers always reflect current data.
 
 ## Tool sources (what the agent chooses between)
 | Question | Tool | Source |

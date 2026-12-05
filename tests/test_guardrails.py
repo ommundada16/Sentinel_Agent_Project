@@ -68,3 +68,10 @@ def test_markdown_is_stripped_for_plain_chat():
     out = g.strip_markdown(raw)
     assert "*" not in out and "#" not in out and "`" not in out and "---" not in out
     assert out.startswith("Yash ordered Whole Milk") and "- item one" in out
+
+
+def test_stray_scope_line_is_removed_from_a_real_answer_but_kept_alone():
+    from app.agent.guardrails import OFF_TOPIC, validate_output
+
+    assert validate_output("Order 1001: delivered, total Rs 436." + OFF_TOPIC) == "Order 1001: delivered, total Rs 436."
+    assert validate_output(OFF_TOPIC) == OFF_TOPIC

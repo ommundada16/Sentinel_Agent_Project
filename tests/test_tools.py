@@ -63,3 +63,18 @@ def test_new_tools_are_role_scoped_and_validated():
     assert not ({"check_delivery_area", "get_nutrition"} & names("admin"))
     with pytest.raises(ValidationError):
         TOOL_SPECS["check_delivery_area"].args_model(pincode="12ab")
+
+
+def test_place_order_tool_and_product_matching(seeded):
+    items = [{"product": "bananas", "qty": 2}, {"product": "Tomatoes", "qty": 1}]
+    assert "error" in tools.place_order(items, actor_id=1, actor_role="admin")
+    out = tools.place_order(items, actor_id=2, actor_role="customer")
+    assert out["total"] == "₹160.00" and out["status"] == "placed"
+    assert "error" in tools.place_order([{"product": "unicorn steak", "qty": 1}], actor_id=2, actor_role="customer")
+    assert "error" in tools.place_order([{"product": "strawberries", "qty": 6}], actor_id=2, actor_role="customer")  # 5 left
+
+
+def test_policy_search_finds_the_right_document_for_plain_questions(seeded):
+    top = lambda q: tools.search_store_policies(q)["results"][0]["title"]  # noqa: E731
+    assert top("What is your refund policy?") == "Returns and Refunds Policy"
+    assert top("are there any offers in the store") == "Offers and Savings"

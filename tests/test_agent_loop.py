@@ -206,3 +206,43 @@ def test_provider_failure_fails_soft(seeded):
 
     r = Agent(Boom(), LocalExecutor()).chat("x1", "Do you have milk?", YASH)
     assert "busy" in r.answer and "llm_error" in actions("x1")
+
+
+def test_customer_orders_through_chat_after_pressing_confirm(seeded):
+    agent, _ = make([
+        {"tools": [{"name": "place_order", "args": {"items": [{"product": "bananas", "qty": 2}]}}]},
+        {"text": "Order placed."},
+    ])
+    r = agent.chat("o1", "order 2 kg bananas", YASH)
+    assert r.pending_approval and "2 x Bananas" in r.pending_approval["summary"] and "₹120.00" in r.pending_approval["summary"]
+    with db.session_scope() as s:
+        assert len(repo.list_orders(s, 2, 10)) == 2  # nothing placed before Confirm
+    with pytest.raises(PermissionError):
+        agent.resolve_approval(r.pending_approval["id"], "approve", ANITA)  # nobody else can confirm my order
+    agent.resolve_approval(r.pending_approval["id"], "approve", YASH)
+    with db.session_scope() as s:
+        assert len(repo.list_orders(s, 2, 10)) == 3
+
+
+def test_declining_the_confirm_card_places_no_order_and_admin_cannot_order(seeded):
+    agent, _ = make([
+        {"tools": [{"name": "place_order", "args": {"items": [{"product": "milk", "qty": 1}]}}]},
+        {"text": "Cancelled."},
+        {"tools": [{"name": "place_order", "args": {"items": [{"product": "milk", "qty": 1}]}}]},
+        {"text": "no"},
+    ])
+    r = agent.chat("o2", "order milk", YASH)
+    agent.resolve_approval(r.pending_approval["id"], "deny", YASH)
+    with db.session_scope() as s:
+        assert len(repo.list_orders(s, 2, 10)) == 2
+    assert agent.chat("o3", "order milk", ADMIN).pending_approval is None  # tool is not even allowed for admins
+
+
+def test_old_tool_results_are_not_reused_in_a_new_turn(seeded):
+    agent, llm = make([
+        {"tools": [{"name": "list_my_orders", "args": {}}]}, {"text": "You have 2 orders."},
+        {"text": "Let me check again."},
+    ])
+    agent.chat("s1", "my orders?", YASH)
+    agent.chat("s1", "and now?", YASH)
+    assert all(m["role"] != "tool" and not m.get("tool_calls") for m in llm.calls[-1])

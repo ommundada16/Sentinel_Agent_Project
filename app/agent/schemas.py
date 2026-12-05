@@ -37,6 +37,15 @@ class NutritionArgs(_Args):
     product: str = Field(min_length=2, max_length=60, description="Product name, e.g. 'bananas'")
 
 
+class OrderLine(_Args):
+    product: str = Field(min_length=2, max_length=60, description="Product name as sold, e.g. 'Bananas'")
+    qty: int = Field(ge=1, le=20, description="Number of units as sold. A product sold per '1 kg' ordered as 2 kg is qty 2")
+
+
+class PlaceOrderArgs(_Args):
+    items: list[OrderLine] = Field(min_length=1, max_length=10)
+
+
 class ListMyOrdersArgs(_Args):
     limit: int = Field(default=5, ge=1, le=10)
 
@@ -93,6 +102,9 @@ TOOL_SPECS: dict[str, ToolSpec] = {s.name: s for s in [
              "(logistics partner service, not the store database).", DeliveryAreaArgs, frozenset({C})),
     ToolSpec("get_nutrition", "Nutrition facts (calories, protein, carbs, fat) and storage tips for a product "
              "(nutrition reference service).", NutritionArgs, frozenset({C})),
+    ToolSpec("place_order", "Place an order for the logged-in customer from product names and quantities. "
+             "The customer must press Confirm before it is placed.", PlaceOrderArgs, frozenset({C}),
+             write=True, confirm=True),
     ToolSpec("list_my_orders", "List the logged-in customer's recent orders.", ListMyOrdersArgs, frozenset({C})),
     ToolSpec("get_order_status", "Status and delivery estimate of an order (customers: their own orders only). For admins it also lists the support requests raised on that order, e.g. refunds.",
              OrderStatusArgs, frozenset({C, A})),

@@ -135,9 +135,16 @@ def looks_like_code(text: str) -> bool:
     return bool(_CODE.search(text or ""))
 
 
+OFF_TOPIC = ("I can only help with FreshCart: products, prices, orders, delivery, store policies and "
+             "support requests.")
+_SCOPE_LINE = re.compile(r"\s*I can only help with FreshCart:[^.]*\.")
+
+
 def validate_output(answer: str) -> str:
     # Tool names are returned separately in the API (tools_used), not appended to the visible answer.
     answer = (answer or "").replace(" ", " ").replace(" ", " ").replace("‑", "-")  # odd model spaces/dashes
+    if _SCOPE_LINE.sub("", answer).strip():  # real answer + a stray refusal line: keep only the answer
+        answer = _SCOPE_LINE.sub("", answer).strip()
     return strip_markdown(redact_secrets(answer))
 
 

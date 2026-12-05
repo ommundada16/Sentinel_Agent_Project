@@ -17,7 +17,10 @@ def check_tool(p: Principal, tool: str) -> str | None:
     return None
 
 
-def check_decide(p: Principal) -> str | None:
-    if p.role != "admin":
-        return f"Not allowed: your role ({p.role}) cannot confirm store actions."
+def check_decide(p: Principal, tool: str) -> str | None:
+    """Whoever may RUN the tool may confirm it (admin: resolve_request, customer: place_order). Core also
+    insists the confirmer is the person who asked."""
+    spec = TOOL_SPECS.get(tool)
+    if not spec or p.role not in spec.roles:
+        return f"Not allowed: your role ({p.role}) cannot confirm this action."
     return None

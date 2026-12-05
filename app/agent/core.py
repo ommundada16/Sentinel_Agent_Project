@@ -26,8 +26,8 @@ from app.mcp_server.client import ToolExecutor
 SYSTEM_PROMPT = (Path(__file__).parent.parent / "prompts" / "system.txt").read_text(encoding="utf-8")
 
 ROLE_BLURB = {
-    "customer": "Shopper. Can browse products, read store policies, and see or raise requests about ONLY their own "
-                "orders. Cannot see anyone else's data or any admin information.",
+    "customer": "Shopper. Can browse products, read store policies, place orders (after a Confirm click), and see "
+                "or raise requests about ONLY their own orders. Cannot see anyone else's data or any admin information.",
     "admin": "Store admin. Can see which support requests need resolving (request number, issue, order number, "
              "customer first name only), resolve them after a Confirm click, and check low stock. Cannot see "
              "customers' personal or payment details.",
@@ -66,14 +66,39 @@ def _tool_msg(call_id: str, name: str, content: str) -> dict:
 
 def describe_action(tool: str, args: dict) -> str | None:
     """Readable summary of a write for the confirmation card. Uses the same minimal fields admins can see."""
+    if tool == "place_order":
+        with db.session_scope() as s:
+            lines = repo.resolve_product_lines(s, args["items"])
+        for ln in lines:
+            if ln["stock"] < ln["qty"]:
+                raise repo.OrderError(f"Only {ln['stock']} of {ln['name']} left in stock.")
+        total = sum(ln["price_cents"] * ln["qty"] for ln in lines)
+        return (f"Place order: {', '.join(str(ln['qty']) + ' x ' + ln['name'] for ln in lines)}. "
+                f"Total {repo._money(total)}.")
     if tool != "resolve_request":
         return None
     with db.session_scope() as s:
         r = repo.get_request(s, args["request_id"])
     if not r or r["status"] != "open":
         return None
+    effect = " The order will be cancelled or refunded." if r["category"] == "refund" and r["order_id"] else ""
     return (f"Resolve request {r['request_id']} from {r['customer']} "
-            f"({r['category'].replace('_', ' ')}) with note: {args['resolution']}")
+            f"({r['category'].replace('_', ' ')}) with note: {args['resolution']}.{effect}")
+
+
+def _compact(messages: list[dict]) -> list[dict]:
+    """Keep only what was SAID in earlier turns (user and assistant text); drop old tool calls and results,
+    so the model has to look things up again and can never answer from stale data."""
+    out = []
+    for m in messages:
+        if m["role"] == "tool":
+            continue
+        if m["role"] == "assistant":
+            if not (m.get("content") or "").strip():
+                continue
+            m = {**m, "tool_calls": []}
+        out.append(m)
+    return out
 
 
 class Agent:
@@ -111,6 +136,7 @@ class Agent:
             return ChatResult(session_id, security.OFF_TOPIC)
         if open_id:  # WHY: a dangling tool call would corrupt the conversation; wait for the decision
             return ChatResult(session_id, "Please confirm or cancel the pending action first.")
+        messages = _compact(messages)  # WHY: data changes between turns (stock, requests); never reuse old tool results
         messages.append({"role": "user", "content": clean})
         audit.log("user", "user_query", args={"query": clean})
         return self._run(session_id, messages, audit, [], principal)
@@ -120,7 +146,7 @@ class Agent:
             info = repo.peek_pending(s, approval_id)
         if not info or info["status"] != "pending":
             raise LookupError("confirmation not found or already handled")
-        denial = authz.check_decide(approver)
+        denial = authz.check_decide(approver, info["tool_call"]["name"])
         if not denial and info["requested_by"] != approver.username:
             denial = "Not allowed: you can only confirm your own actions."
         if denial:
@@ -143,7 +169,7 @@ class Agent:
         else:
             audit.log(f"human:{approver.username}", "approval_denied", tool=call["name"], args=call["args"],
                       approval_status="denied")
-            content = "The admin CANCELLED this action. It was not executed."
+            content = "The user CANCELLED this action. It was not executed."
         messages.append(_tool_msg(call["id"], call["name"], content))
         return self._run(session_id, messages, audit, tools_used, approver)
 
@@ -216,7 +242,10 @@ class Agent:
             return denial, None
 
         if g.requires_confirmation(spec.confirm):
-            summary = describe_action(call.name, args)
+            try:
+                summary = describe_action(call.name, args)
+            except repo.OrderError as e:
+                return f"Error: {e}", None
             if not summary:
                 return "Error: that request is not open or does not exist.", None
             approval_id = uuid.uuid4().hex

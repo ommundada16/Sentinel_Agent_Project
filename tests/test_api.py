@@ -42,7 +42,7 @@ def test_login_and_me(seeded):
 def test_customer_cannot_use_admin_endpoints_and_admin_cannot_shop(seeded):
     c = client_with([])
     yash, admin = login(c, "yash"), login(c, "admin")
-    for url in ["/admin/requests", "/admin/alerts", "/admin/low-stock", "/confirmations"]:
+    for url in ["/admin/requests", "/admin/alerts", "/admin/low-stock"]:
         assert c.get(url, headers=yash).status_code == 403
     assert c.post("/admin/requests/1/resolve", json={"resolution": "free refund"}, headers=yash).status_code == 403
     assert c.get("/orders", headers=admin).status_code == 403
@@ -115,3 +115,22 @@ def test_audit_is_scoped_by_role_and_sessions_are_private(seeded):
 def teardown_module(_):
     app.dependency_overrides.clear()
     auth._failed.clear()
+
+
+def test_admin_resolving_a_refund_updates_the_customers_order_and_notifications(seeded):
+    c = client_with([])
+    yash, anita, admin = login(c, "yash"), login(c, "anita"), login(c, "admin")
+    order = c.post("/orders", json={"items": [{"product_id": 1, "qty": 1}]}, headers=yash).json()
+    req = c.post("/requests", json={"category": "refund", "description": "cancel and refund please",
+                                    "order_id": order["order_id"]}, headers=yash).json()
+    assert c.get("/notifications", headers=yash).json()["unread"] == 0
+    done = c.post(f"/admin/requests/{req['request_id']}/resolve", json={"resolution": "Refund approved"}, headers=admin)
+    assert done.json()["order_status"] == "cancelled"
+    mine = c.get("/orders", headers=yash).json()
+    assert next(o for o in mine if o["order_id"] == order["order_id"])["status"] == "cancelled"
+    n = c.get("/notifications", headers=yash).json()
+    assert n["unread"] == 1 and "cancelled" in n["items"][0]["message"]
+    assert c.get("/notifications", headers=anita).json()["unread"] == 0  # not visible to other customers
+    assert c.get("/notifications", headers=admin).status_code == 403
+    c.post("/notifications/read", headers=yash)
+    assert c.get("/notifications", headers=yash).json()["unread"] == 0

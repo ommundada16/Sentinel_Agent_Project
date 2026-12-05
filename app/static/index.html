@@ -24,7 +24,7 @@ input,select{padding:8px;border:1px solid var(--bd);border-radius:8px;background
 .prod img{width:100%;height:90px;object-fit:cover;border-radius:8px;background:#eef1ee}.prod b{font-size:14px}.price{color:var(--acc);font-weight:600}.low{color:var(--warn);font-size:12px}.out{color:var(--bad);font-size:12px}
 .card{border:1px solid var(--bd);border-radius:10px;padding:10px;margin-bottom:8px}
 .tag{padding:1px 8px;border-radius:99px;font-size:11px;border:1px solid var(--bd);color:var(--mut)}
-.tag.open{color:var(--warn);border-color:var(--warn)}.tag.resolved,.tag.delivered{color:var(--acc);border-color:var(--acc)}
+.tag.cancelled,.tag.refunded{color:var(--bad);border-color:var(--bad)}.tag.open{color:var(--warn);border-color:var(--warn)}.tag.resolved,.tag.delivered{color:var(--acc);border-color:var(--acc)}
 .cart{border-top:1px solid var(--bd);margin-top:12px;padding-top:10px}
 #log{height:420px;overflow:auto;display:flex;flex-direction:column;gap:8px}
 .m{padding:9px 12px;border-radius:12px;max-width:92%;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -61,7 +61,8 @@ form.chat{display:flex;gap:8px;margin-top:10px}form.chat input{flex:1}
 const $=s=>document.querySelector(s);
 const esc=t=>String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const nice=s=>String(s||"").replace(/_/g," ");
-let me=null,token=sessionStorage.getItem("tok"),sid=sessionStorage.getItem("sid")||crypto.randomUUID(),tab="shop",cart={},prods=[];
+let me=null,token=sessionStorage.getItem("tok"),sid=sessionStorage.getItem("sid")||crypto.randomUUID(),tab="shop",cart={},prods=[],unread=0;
+const tabList=()=>[["shop","Shop"],["orders","My orders"],["reqs","My requests"],["notes","Notifications"+(unread&&tab!=="notes"?" ("+unread+")":"")]];
 sessionStorage.setItem("sid",sid);
 async function api(url,body,method){
   const r=await fetch(url,{method:method||(body?"POST":"GET"),headers:{"content-type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:body?JSON.stringify(body):undefined});
@@ -92,11 +93,13 @@ function handle(w,d){
     const ok=document.createElement("button"),no=document.createElement("button");ok.textContent="Confirm";no.textContent="Cancel";no.className="no";
     const go=async dec=>{ok.disabled=no.disabled=true;const w2=say("a","...");try{handle(w2,await api("/confirmations/"+p.id,{decision:dec}));r.remove();render()}catch(x){w2.textContent=x.message}};
     ok.onclick=()=>go("approve");no.onclick=()=>go("deny");r.append(ok,no);w.append(r)}
+  if(d.tools_used.includes("place_order")&&me.role==="customer"){tab="orders";cart={}}
   if(d.tools_used.length)render()}
+setInterval(async()=>{if(!me||!token||me.role!=="customer")return;try{const n=await api("/notifications");if(n.unread>unread)render()}catch(x){}},8000);
 async function render(){const L=$("#left");try{me.role==="admin"?await adminView(L):await customerView(L)}catch(x){L.innerHTML=`<section class="empty">${esc(x.message)}</section>`}}
 // ---------------- customer ----------------
 async function customerView(L){
-  const tabs=[["shop","Shop"],["orders","My orders"],["reqs","My requests"]];
+  const nt=await api("/notifications");unread=nt.unread;const tabs=tabList();
   let body="";
   if(tab==="shop"){const d=await api("/products?limit=50");prods=d.products;body=shopHtml()}
   if(tab==="orders"){const o=await api("/orders");body=o.length?o.map(x=>`<div class="card"><div class="row"><b>Order ${x.order_id}</b><span class="tag ${esc(x.status)}">${esc(nice(x.status))}</span><span class="grow"></span><b>${esc(x.total)}</b></div>
@@ -104,6 +107,8 @@ async function customerView(L){
   if(tab==="reqs"){const r=await api("/requests");body=(r.length?r.map(x=>`<div class="card"><div class="row"><b>Request ${x.request_id}</b><span class="tag">${esc(nice(x.category))}</span><span class="tag ${esc(x.status)}">${esc(x.status)}</span></div>
     <div>${esc(x.description)}</div>${x.resolution?`<div class="sub">Resolution: ${esc(x.resolution)}</div>`:""}</div>`).join(""):'<p class="empty">No requests.</p>')+
     `<p class="sub">Something wrong with an order? Tell the assistant, for example "A strawberry pack was missing from order 1001".</p>`}
+  if(tab==="notes"){body=nt.items.length?nt.items.map(n=>`<div class="card"><div class="sub">${esc(n.created_at.slice(0,16).replace("T"," "))}${n.read?"":' <span class="tag open">new</span>'}</div><div>${esc(n.message)}</div></div>`).join(""):'<p class="empty">No notifications yet.</p>';
+    if(nt.unread){await api("/notifications/read",{});unread=0}}
   L.innerHTML=`<section><div class="tabs">${tabs.map(t=>`<button data-tab="${t[0]}" class="${tab===t[0]?"on":""}">${t[1]}</button>`).join("")}</div>${body}</section>`;
   L.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
   if(tab==="shop")wireShop(L)}
@@ -117,7 +122,7 @@ function shopHtml(q=$("#sq")?.value||"",c=$("#sc")?.value||""){
   <div class="cart"><h2>Cart</h2>${lines.length?lines.map(l=>`<div class="row"><span class="grow">${l.n} x ${esc(l.p.name)}</span><span>₹${(l.p.price_cents*l.n/100).toFixed(2)}</span><button class="ghost sm" data-rm="${l.p.id}">-</button></div>`).join("")+
   `<div class="row" style="margin-top:8px"><b class="grow">Total ₹${(total/100).toFixed(2)}</b><button id="place">Place order</button></div><div id="oerr" class="sub"></div>`:'<p class="empty">Your cart is empty.</p>'}</div>`}
 function wireShop(L){
-  const redo=()=>{L.querySelector("section").innerHTML=`<div class="tabs">${[["shop","Shop"],["orders","My orders"],["reqs","My requests"]].map(t=>`<button data-tab="${t[0]}" class="${tab===t[0]?"on":""}">${t[1]}</button>`).join("")}</div>`+shopHtml();
+  const redo=()=>{L.querySelector("section").innerHTML=`<div class="tabs">${tabList().map(t=>`<button data-tab="${t[0]}" class="${tab===t[0]?"on":""}">${t[1]}</button>`).join("")}</div>`+shopHtml();
     L.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});wireShop(L);const s=$("#sq");s.focus();s.setSelectionRange(s.value.length,s.value.length)};
   $("#sq").oninput=redo;$("#sc").onchange=redo;
   L.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>{const id=b.dataset.add;cart[id]=Math.min((cart[id]||0)+1,20);redo()});

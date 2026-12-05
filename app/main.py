@@ -191,6 +191,20 @@ def admin_alerts(limit: int = 50, user: Principal = Depends(admin_only)):
              "message": (r["args_json"] or {}).get("query", "")} for r in rows]
 
 
+# ---- notifications: what the admin did that affects ME (own account only) ----------------------------
+@app.get("/notifications")
+def notifications(user: Principal = Depends(customer_only)):
+    with db.session_scope() as s:
+        return {"unread": repo.count_unread(s, user.account_id), "items": repo.list_notifications(s, user.account_id)}
+
+
+@app.post("/notifications/read")
+def read_notifications(user: Principal = Depends(customer_only)):
+    with db.session_scope() as s:
+        repo.mark_notifications_read(s, user.account_id)
+    return {"ok": True}
+
+
 # ---- chat (any logged-in user; what they may DO is decided by role inside the agent) -------------
 # WHY plain `def` (not async): the agent loop is blocking I/O; FastAPI runs it in a threadpool.
 @app.post("/chat", response_model=ChatResponse)
@@ -203,7 +217,7 @@ def chat(req: ChatRequest, agent: Agent = Depends(get_agent), user: Principal = 
 
 # ---- confirmations: an admin's own chat-initiated writes wait here for one click ------------------
 @app.get("/confirmations")
-def pending_confirmations(user: Principal = Depends(admin_only)):
+def pending_confirmations(user: Principal = Depends(current_user)):
     with db.session_scope() as s:
         rows = repo.list_pending(s, requested_by=user.username)
     return [{"id": r["id"], "summary": r["summary"], "created_at": r["created_at"]} for r in rows]
@@ -211,7 +225,7 @@ def pending_confirmations(user: Principal = Depends(admin_only)):
 
 @app.post("/confirmations/{approval_id}", response_model=ChatResponse)
 def confirm(approval_id: str, req: ConfirmRequest, agent: Agent = Depends(get_agent),
-            user: Principal = Depends(admin_only)):
+            user: Principal = Depends(current_user)):
     try:
         return _resp(agent.resolve_approval(approval_id, req.decision, user))
     except LookupError:

@@ -12,8 +12,6 @@ import re
 from app.agent.guardrails import detect_injection
 
 REJECTION = "I can't help with that request. It has been flagged and reported to the store admin."
-OFF_TOPIC = ("I can only help with FreshCart: products, prices, orders, delivery, store policies and "
-             "support requests.")
 LOCKED = "Chat is temporarily locked after repeated flagged requests. Please try again in a few minutes."
 FLAG_LIMIT, FLAG_WINDOW_MIN = 3, 10
 

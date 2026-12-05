@@ -10,6 +10,25 @@ from app.data import repository as repo
 from app.services import logistics, nutrition
 
 RELEVANCE_FLOOR = 0.15  # below this the docs don't really answer the question
+_STOP = {"the", "a", "an", "is", "are", "what", "your", "you", "do", "does", "how", "i", "my", "me",
+         "of", "to", "for", "in", "on", "policy", "policies", "store", "any", "there", "can", "get"}
+
+
+def _stem(w: str) -> str:
+    return w[:-1] if len(w) > 3 and w.endswith("s") else w
+
+
+def _keyword_score(query: str, title: str, content: str) -> float:
+    """Share of the query's meaningful words found in the title (x2) or text. Rescues exact-topic questions
+    (\"refund policy\") that the cheap hash embedder ranks badly; MiniLM/pgvector scores already agree."""
+    import re
+
+    words = {_stem(w) for w in re.findall(r"[a-z]+", query.lower()) if w not in _STOP}
+    if not words:
+        return 0.0
+    t = {_stem(w) for w in re.findall(r"[a-z]+", title.lower())}
+    c = {_stem(w) for w in re.findall(r"[a-z]+", content.lower())}
+    return sum(2.0 if w in t else 1.0 if w in c else 0.0 for w in words) / (2.0 * len(words))
 
 
 def _need(actor_role: str, role: str) -> dict | None:
@@ -25,8 +44,10 @@ def search_products(query: str = "", category: str = "", actor_id: int = 0, acto
 def search_store_policies(query: str, actor_id: int = 0, actor_role: str = "") -> dict:
     vec = get_embedder().embed([query])[0]  # SAME embedder as ingestion
     with db.session_scope() as s:
-        hits = repo.search_doc_chunks(s, vec, k=3)
-    hits = [h for h in hits if h["score"] >= RELEVANCE_FLOOR]
+        hits = repo.search_doc_chunks(s, vec, k=8)
+    for h in hits:  # hybrid: vector similarity + keyword overlap, so topic words in a title win
+        h["score"] = round(h["score"] + 0.5 * _keyword_score(query, h["title"], h["content"]), 4)
+    hits = sorted((h for h in hits if h["score"] >= RELEVANCE_FLOOR), key=lambda h: -h["score"])[:3]
     return {"results": hits} if hits else {"results": [], "note": "No matching store policy found."}
 
 
@@ -102,6 +123,18 @@ def low_stock(actor_id: int = 0, actor_role: str = "") -> dict:
         return {"low_stock": repo.low_stock(s)}
 
 
+def place_order(items: list[dict], actor_id: int = 0, actor_role: str = "") -> dict:
+    """Runs only AFTER the customer pressed Confirm. Names -> products, prices come from the DB."""
+    if (err := _need(actor_role, "customer")):
+        return err
+    try:
+        with db.session_scope() as s:
+            lines = repo.resolve_product_lines(s, items)
+            return repo.place_order(s, actor_id, [{"product_id": ln["product_id"], "qty": ln["qty"]} for ln in lines])
+    except repo.OrderError as e:
+        return {"error": str(e)}
+
+
 def check_delivery_area(pincode: str, actor_id: int = 0, actor_role: str = "") -> dict:
     if (err := _need(actor_role, "customer")):
         return err
@@ -115,7 +148,7 @@ def get_nutrition(product: str, actor_id: int = 0, actor_role: str = "") -> dict
 
 
 TOOL_FUNCS = {f.__name__: f for f in [
-    check_delivery_area, get_nutrition,
+    place_order, check_delivery_area, get_nutrition,
     search_products, search_store_policies, list_my_orders, get_order_status, create_request,
     list_my_requests, list_open_requests, find_requests, get_request, resolve_request, low_stock,
 ]}

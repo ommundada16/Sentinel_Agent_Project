@@ -104,3 +104,31 @@ def test_concurrent_buyers_cannot_oversell(tmp_path):
     with Session(eng) as s:
         left = s.get(Product, 4).stock
     assert left >= 0 and results.count(True) + left == 5 and results.count(True) <= 5
+
+
+def test_refund_cancels_a_placed_order_restocks_and_notifies(seeded):
+    with db.session_scope() as s:
+        before = repo.get_product(s, 10)["stock"]
+        oid = repo.place_order(s, 2, [{"product_id": 10, "qty": 2}])["order_id"]
+        rid = repo.create_request(s, 2, "refund", "please cancel and refund", oid)["request_id"]
+    with db.session_scope() as s:
+        assert repo.get_product(s, 10)["stock"] == before - 2
+        out = repo.resolve_request(s, rid, "Refund approved", "admin")
+    assert out["order_status"] == "cancelled"
+    with db.session_scope() as s:
+        assert repo.get_order(s, oid, 2)["status"] == "cancelled"
+        assert repo.get_product(s, 10)["stock"] == before  # stock went back on the shelf
+        mine = repo.list_notifications(s, 2)
+        assert f"Order {oid} is now cancelled" in mine[0]["message"] and not mine[0]["read"]
+        assert repo.count_unread(s, 2) == 1 and repo.list_notifications(s, 3) == []  # only the owner is told
+        repo.mark_notifications_read(s, 2)
+        assert repo.count_unread(s, 2) == 0
+
+
+def test_refund_on_a_delivered_order_marks_it_refunded_and_other_requests_leave_orders_alone(seeded):
+    with db.session_scope() as s:
+        rid = repo.create_request(s, 2, "refund", "refund the delivered order", 1001)["request_id"]
+        assert repo.resolve_request(s, rid, "Refunded", "admin")["order_status"] == "refunded"
+        assert repo.get_order(s, 1001, 2)["status"] == "refunded"
+        assert "order_status" not in repo.resolve_request(s, 1, "Sent strawberries", "admin")  # missing_item
+        assert repo.get_order(s, 1001, 2)["status"] == "refunded"
