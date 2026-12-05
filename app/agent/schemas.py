@@ -29,14 +29,6 @@ class SearchPoliciesArgs(_Args):
     query: str = Field(min_length=3, max_length=500)
 
 
-class DeliveryAreaArgs(_Args):
-    pincode: str = Field(pattern=r"^\d{6}$", description="6-digit Indian pincode, e.g. 400050")
-
-
-class NutritionArgs(_Args):
-    product: str = Field(min_length=2, max_length=60, description="Product name, e.g. 'bananas'")
-
-
 class OrderLine(_Args):
     product: str = Field(min_length=2, max_length=60, description="Product name as sold, e.g. 'Bananas'")
     qty: int = Field(ge=1, le=20, description="Number of units as sold. A product sold per '1 kg' ordered as 2 kg is qty 2")
@@ -116,10 +108,6 @@ TOOL_SPECS: dict[str, ToolSpec] = {s.name: s for s in [
              frozenset({C, A})),
     ToolSpec("search_store_policies", "Look up store policies: delivery, refunds, substitutions, freshness, privacy.",
              SearchPoliciesArgs, frozenset({C, A})),
-    ToolSpec("check_delivery_area", "Check whether we deliver to a pincode and the delivery slots there "
-             "(logistics partner service, not the store database).", DeliveryAreaArgs, frozenset({C})),
-    ToolSpec("get_nutrition", "Nutrition facts (calories, protein, carbs, fat) and storage tips for a product "
-             "(nutrition reference service).", NutritionArgs, frozenset({C})),
     ToolSpec("place_order", "Place an order for the logged-in customer from product names and quantities. "
              "The customer must press Confirm before it is placed.", PlaceOrderArgs, frozenset({C}),
              write=True, confirm=True),
