@@ -43,16 +43,6 @@ def get_account(s: Session, username: str) -> dict | None:
     return _row(a, "id", "username", "name", "password_hash", "role") if a else None
 
 
-def list_accounts(s: Session) -> list[dict]:
-    return [_row(a, "username", "name", "role") for a in s.scalars(select(Account).order_by(Account.id))]
-
-
-def get_profile(s: Session, account_id: int) -> dict | None:
-    """The owner's OWN profile only (used by the account page, never by chatbot tools)."""
-    a = s.get(Account, account_id)
-    return _row(a, "id", "username", "name", "email", "phone", "address", "role") if a else None
-
-
 def first_name(name: str) -> str:
     return name.split()[0] if name.strip() else ""
 
@@ -153,10 +143,6 @@ def get_order(s: Session, order_id: int, account_id: int | None) -> dict | None:
     return _order(s, o)
 
 
-def set_order_status(s: Session, order_id: int, status: str) -> bool:
-    return s.execute(update(Order).where(Order.id == order_id).values(status=status)).rowcount == 1
-
-
 # ---------- support requests ----------
 def create_request(s: Session, account_id: int, category: str, description: str, order_id: int | None) -> dict:
     if category not in CATEGORIES:
@@ -165,7 +151,7 @@ def create_request(s: Session, account_id: int, category: str, description: str,
         o = s.get(Order, order_id)
         if not o or o.account_id != account_id:  # you can only raise a request about YOUR order
             raise OrderError("That order is not on your account.")
-    if order_id is not None:  # same problem on the same order, still open: do not create a duplicate
+        # same problem on the same order, still open: do not create a duplicate
         dup = s.scalar(select(SupportRequest).where(
             SupportRequest.account_id == account_id, SupportRequest.order_id == order_id,
             SupportRequest.category == category, SupportRequest.status == "open").order_by(SupportRequest.id))
@@ -287,10 +273,8 @@ def receive_restock(s: Session, restock_id: int, received_by: str) -> dict | Non
     ro = s.get(RestockOrder, restock_id)
     added = []
     for it in ro.items_json:
-        pid = it.get("product_id") or s.scalar(select(Product.id).where(func.lower(Product.name) == it["product"].lower()))
-        if pid:
-            s.execute(update(Product).where(Product.id == pid).values(stock=Product.stock + int(it["qty"])))
-            added.append({"product": it["product"], "qty": it["qty"]})
+        s.execute(update(Product).where(Product.id == it["product_id"]).values(stock=Product.stock + int(it["qty"])))
+        added.append({"product": it["product"], "qty": it["qty"]})
     return {"restock_id": restock_id, "reference": ro.reference, "status": "received", "stock_added": added,
             "received_by": received_by}
 

@@ -41,13 +41,12 @@ def identity_block(p: Principal) -> str:
     facts = ""
     with db.session_scope() as s:
         if p.role == "customer":
-            orders = repo.list_orders(s, p.account_id, limit=1)
-            if orders:
-                recent = repo.list_orders(s, p.account_id, limit=6)
+            recent = repo.list_orders(s, p.account_id, limit=6)
+            if recent:
                 ids = ", ".join(str(o["order_id"]) for o in recent)
                 contents = "; ".join(f"{o['order_id']} ({o['status'].replace('_', ' ')}): "
                                      + ", ".join(i["product"] for i in o["items"]) for o in recent)
-                facts = (f"Latest order: {orders[0]['order_id']} ({orders[0]['status'].replace('_', ' ')}). "
+                facts = (f"Latest order: {recent[0]['order_id']} ({recent[0]['status'].replace('_', ' ')}). "
                          f"Order numbers on this account: {ids}. Orders and their items: {contents}. ")
         else:
             facts = f"Open support requests: {repo.count_open_requests(s)}. "
