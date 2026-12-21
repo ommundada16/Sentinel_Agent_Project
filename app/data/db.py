@@ -13,6 +13,9 @@ _engine: Engine | None = None
 _factory: sessionmaker | None = None
 
 
+# Points the app at a database (Postgres or SQLite) and creates the session factory. Tests call it with an
+# in-memory SQLite URL.
+# 'global' lets this function replace the module-level _engine and _factory.
 def configure(url: str | None = None) -> Engine:
     """(Re)point the app at a database. Tests call this with an in-memory SQLite URL."""
     global _engine, _factory
@@ -27,10 +30,15 @@ def configure(url: str | None = None) -> Engine:
     return _engine
 
 
+# Returns the current database engine, creating it on first use.
 def get_engine() -> Engine:
     return _engine or configure()
 
 
+# Gives a database session for a 'with' block. It commits if the block succeeds, rolls back if it raises
+# an error, and always closes the session.
+# @contextmanager + yield = the code before 'yield' runs on entering the 'with', the code after runs on
+# leaving it.
 @contextmanager
 def session_scope():
     get_engine()
@@ -45,6 +53,7 @@ def session_scope():
         session.close()
 
 
+# Creates the pgvector extension, all tables and the search index. Shared by Alembic and tests.
 def init_schema(engine: Engine | None = None) -> None:
     """Create extension, tables and the ANN index. Shared by Alembic and tests."""
     engine = engine or get_engine()

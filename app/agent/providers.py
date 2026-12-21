@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 
+# One tool request from the AI: an id, the tool name and its arguments.
 @dataclass
 class ToolCall:
     id: str
@@ -20,6 +21,7 @@ class ToolCall:
     args: dict
 
 
+# What the AI sent back: its text, any tool calls, and how many tokens were used.
 @dataclass
 class LLMResponse:
     text: str = ""
@@ -28,20 +30,25 @@ class LLMResponse:
     completion_tokens: int = 0
 
 
+# A promise: anything with complete(system, messages, tools) can act as the AI.
 class LLMProvider(Protocol):
+    # Sends the conversation to the AI and returns its reply.
     def complete(self, system: str, messages: list[dict], tools: list[dict]) -> LLMResponse: ...
 
 
+# A pretend AI that replays a fixed script. Used by tests and evals so they are free, fast and repeatable.
 class FakeLLM:
     """Scripted responses for deterministic tests/evals. WHY: free, fast, tests the ORCHESTRATION.
     Script items: {"text": "..."} or {"tools": [{"name":..., "args":{...}}]}."""
 
     _ids = itertools.count(1)
 
+    # Stores the script and keeps a list of what it was shown, so tests can check it.
     def __init__(self, script: list[dict]):
         self.script = list(script)
         self.calls: list[list[dict]] = []  # messages seen on each call, for assertions
 
+    # Returns the next scripted step (text or tool calls) each time it is asked.
     def complete(self, system, messages, tools) -> LLMResponse:
         self.calls.append(list(messages))
         if not self.script:
@@ -51,14 +58,18 @@ class FakeLLM:
         return LLMResponse(text=step.get("text", ""), tool_calls=calls, prompt_tokens=100, completion_tokens=20)
 
 
+# The real AI: talks to Groq's chat API over HTTPS.
 class GroqProvider:
     """Groq's OpenAI-compatible chat API with tool calling (fast hosted open models)."""
 
     URL = "https://api.groq.com/openai/v1/chat/completions"
 
+    # Remembers the API key and the model name.
     def __init__(self, api_key: str, model: str):
         self.api_key, self.model = api_key, model
 
+    # Rewrites our internal message list into the format Groq expects.
+    # @staticmethod = no 'self' needed.
     @staticmethod
     def _convert(system: str, messages: list[dict]) -> list[dict]:
         out = [{"role": "system", "content": system}]
@@ -76,6 +87,8 @@ class GroqProvider:
                 out.append({"role": "user", "content": m["content"]})
         return out
 
+    # Calls Groq. It retries on 'too many requests' or server errors, and gives the model one corrective
+    # note if it wrote a broken tool call. Returns text and tool calls.
     def complete(self, system, messages, tools) -> LLMResponse:
         import httpx
 
@@ -108,6 +121,7 @@ class GroqProvider:
                            usage.get("completion_tokens", 0))
 
 
+# Creates the Groq connection, and stops at startup with a clear message if the API key is missing.
 def get_llm(settings) -> LLMProvider:
     """Groq is the only real provider. Fail at startup with a clear message instead of on the first chat."""
     if not settings.groq_api_key:

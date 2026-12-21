@@ -2,6 +2,7 @@
 // Sections: helpers | state | api | login | chat | customer views | admin view | startup
 
 // ---------- helpers ----------
+// Short name for 'find one element on the page by its CSS selector'.
 const $ = (selector) => document.querySelector(selector);
 
 // Escape text before putting it into an HTML string (prevents HTML injection).
@@ -11,10 +12,15 @@ const esc = (text) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
 
+// Turns 'out_for_delivery' into 'out for delivery' for display.
 const nice = (s) => String(s || "").replace(/_/g, " ");
+// Cuts an ISO time like 2026-12-07T10:30:00 down to '2026-12-07 10:30'.
 const shortTime = (iso) => iso.slice(0, 16).replace("T", " ");
+// Formats paise as rupees, e.g. 6000 becomes ₹60.00.
 const rupees = (cents) => "₹" + (cents / 100).toFixed(2);
+// Builds the text '2 x Bananas, 1 x Tomatoes' from a list of items (escaped for safety).
 const itemList = (items) => items.map((i) => esc(i.qty + " x " + i.product)).join(", ");
+// Builds the grey 'nothing here' message.
 const emptyNote = (text) => `<p class="empty">${text}</p>`;
 
 // ---------- state ----------
@@ -42,6 +48,9 @@ const EXAMPLES = {
 };
 
 // ---------- api ----------
+// The one helper that talks to the server. It adds the login token, sends JSON, logs you out on 401, and
+// throws an Error with the server's message if the call fails.
+// 'async/await' = wait for the server's reply without freezing the page.
 async function api(url, body, method) {
   const headers = { "content-type": "application/json" };
   if (token) headers.Authorization = "Bearer " + token;
@@ -70,6 +79,8 @@ document.querySelectorAll(".acct button").forEach((b) => {
   };
 });
 
+// Login form submit: sends the username and password, saves the token for this browser tab, starts a fresh
+// chat session and opens the app. Shows the error text if login fails.
 $("#lf").onsubmit = async (e) => {
   e.preventDefault();
   $("#err").textContent = "";
@@ -85,6 +96,7 @@ $("#lf").onsubmit = async (e) => {
   }
 };
 
+// Forgets the token and the cart and shows the login screen again.
 function logout() {
   token = null;
   cart = {};
@@ -95,6 +107,8 @@ function logout() {
 }
 $("#out").onclick = logout;
 
+// Runs after login: remembers the user, picks the first tab, shows the greeting and example question
+// buttons, and draws the left side.
 function start(user) {
   me = user;
   tab = user.role === "admin" ? "requests" : "shop";
@@ -125,6 +139,8 @@ function start(user) {
 }
 
 // ---------- chat ----------
+// Adds one chat bubble (cls 'u' = you, 'a' = assistant) and scrolls the chat down. Returns the bubble so
+// its text can be filled in later.
 function say(cls, text, extra) {
   const bubble = document.createElement("div");
   bubble.className = "m " + cls;
@@ -135,6 +151,8 @@ function say(cls, text, extra) {
   return bubble;
 }
 
+// Chat form submit: shows your message, shows a '...' bubble, sends the text to /chat and fills the bubble
+// with the answer.
 $("#f").onsubmit = async (e) => {
   e.preventDefault();
   const question = $("#q").value.trim();
@@ -150,6 +168,8 @@ $("#f").onsubmit = async (e) => {
 };
 
 // Show the assistant's reply; if it needs a confirmation, add Confirm / Cancel buttons.
+// Shows the assistant's reply. If the reply needs a confirmation, it adds Confirm and Cancel buttons;
+// clicking one calls /confirmations. After an order is placed it switches to My orders.
 function handle(bubble, reply) {
   bubble.className = "m " + (reply.flagged ? "flag" : "a");
   bubble.textContent = reply.answer;
@@ -201,6 +221,7 @@ setInterval(async () => {
 }, 8000);
 
 // ---------- left column ----------
+// Redraws the left side for the current user (admin console or customer tabs).
 async function render() {
   const left = $("#left");
   try {
@@ -212,6 +233,7 @@ async function render() {
 }
 
 // ---------- customer: tabs ----------
+// The list of customer tabs, with the unread count on Notifications.
 function tabList() {
   const badge = unread && tab !== "notes" ? " (" + unread + ")" : "";
   return [
@@ -222,6 +244,7 @@ function tabList() {
   ];
 }
 
+// Builds the tab buttons row, highlighting the current tab.
 function tabsHtml() {
   const buttons = tabList()
     .map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "on" : ""}">${label}</button>`)
@@ -229,6 +252,7 @@ function tabsHtml() {
   return `<div class="tabs">${buttons}</div>`;
 }
 
+// Makes the tab buttons switch tabs and redraw when clicked.
 function wireTabs(left) {
   left.querySelectorAll("[data-tab]").forEach((b) => {
     b.onclick = () => {
@@ -238,6 +262,8 @@ function wireTabs(left) {
   });
 }
 
+// Loads what the current customer tab needs from the server and draws it. Opening Notifications also marks
+// them as read.
 async function customerView(left) {
   const notes = await api("/notifications");
   unread = notes.unread;
@@ -262,6 +288,7 @@ async function customerView(left) {
   if (tab === "shop") wireShop(left);
 }
 
+// Builds the My orders list.
 function ordersHtml(orders) {
   if (!orders.length) return emptyNote("No orders yet.");
   return orders
@@ -281,6 +308,7 @@ function ordersHtml(orders) {
     .join("");
 }
 
+// Builds the My requests list with status and resolution notes.
 function requestsHtml(requests) {
   const list = requests.length
     ? requests
@@ -304,6 +332,7 @@ function requestsHtml(requests) {
   );
 }
 
+// Builds the Notifications list, marking new ones.
 function notesHtml(items) {
   if (!items.length) return emptyNote("No notifications yet.");
   return items
@@ -318,6 +347,7 @@ function notesHtml(items) {
 }
 
 // ---------- customer: shop and cart ----------
+// Builds one product tile: image, name, price, stock warning and an Add button.
 function productCard(p) {
   const stockNote =
     p.stock === 0
@@ -336,6 +366,7 @@ function productCard(p) {
     </div>`;
 }
 
+// Builds the cart: lines, total and the Place order button.
 function cartHtml(lines) {
   if (!lines.length) return emptyNote("Your cart is empty.");
   const total = lines.reduce((sum, l) => sum + l.p.price_cents * l.n, 0);
@@ -357,6 +388,8 @@ function cartHtml(lines) {
     <div id="oerr" class="sub"></div>`;
 }
 
+// Builds the Shop tab: search box, category filter, product grid and cart. The two search values default
+// to what is typed now ($(...)?.value || '' = the value, or empty if the box doesn't exist yet).
 function shopHtml(query = $("#sq")?.value || "", category = $("#sc")?.value || "") {
   const categories = [...new Set(prods.map((p) => p.category))];
   const lines = Object.entries(cart)
@@ -380,6 +413,8 @@ function shopHtml(query = $("#sq")?.value || "", category = $("#sc")?.value || "
     <div class="cart"><h2>Cart</h2>${cartHtml(lines)}</div>`;
 }
 
+// Makes the shop work: typing and filters redraw it, Add and - change the cart, and Place order sends the
+// cart to /orders.
 function wireShop(left) {
   // Redraw the shop in place (keeps the search box focused while typing).
   const redraw = () => {
@@ -430,6 +465,7 @@ function wireShop(left) {
 }
 
 // ---------- admin ----------
+// Builds the admin list of requests to resolve, each with a note box and a Resolve button.
 function adminRequestsHtml(data) {
   const list = data.requests.length
     ? data.requests
@@ -453,6 +489,7 @@ function adminRequestsHtml(data) {
   return `<section><h2>Requests to resolve (${data.open_total})</h2>${list}</section>`;
 }
 
+// Builds the admin list of products running low.
 function lowStockHtml(items) {
   const list = items.length
     ? items
@@ -468,6 +505,7 @@ function lowStockHtml(items) {
   return `<section><h2>Low stock</h2>${list}</section>`;
 }
 
+// Builds the admin list of vendor restock orders, with a Mark received button for sent ones.
 function restockHtml(orders) {
   const list = orders.length
     ? orders
@@ -493,6 +531,7 @@ function restockHtml(orders) {
   return `<section><h2>Restock orders sent to vendor (${orders.length})</h2>${list}</section>`;
 }
 
+// Builds the admin list of messages blocked as attacks.
 function alertsHtml(alerts) {
   const list = alerts.length
     ? alerts
@@ -513,6 +552,8 @@ function alertsHtml(alerts) {
   return `<section><h2>Security alerts (${alerts.length})</h2>${list}</section>`;
 }
 
+// Loads all four admin panels in parallel (Promise.all), draws them, and makes the Mark received and
+// Resolve buttons work.
 async function adminView(left) {
   const [requests, lowStock, alerts, restock] = await Promise.all([
     api("/admin/requests"),

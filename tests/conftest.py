@@ -14,6 +14,8 @@ from app.data.models import Base
 from app.data.seed import seed
 
 
+# Fixture (shared setup): connects to the test database once for the whole run (Postgres in CI, in-memory
+# SQLite locally) and creates the tables.
 @pytest.fixture(scope="session")
 def engine():
     eng = db.configure(os.environ.get("TEST_DATABASE_URL", "sqlite://"))
@@ -21,6 +23,8 @@ def engine():
     return eng
 
 
+# Fixture: before each test, empties every table and reloads the demo data, so tests never affect each
+# other.
 @pytest.fixture()
 def seeded(engine):
     with engine.begin() as c:
@@ -31,6 +35,8 @@ def seeded(engine):
     return engine
 
 
+# Fixture that runs automatically for every test: forces the cheap offline embedder so no model download
+# is needed.
 @pytest.fixture(autouse=True)
 def _offline_embeddings(monkeypatch):
     monkeypatch.setenv("EMBEDDING_PROVIDER", "hash")

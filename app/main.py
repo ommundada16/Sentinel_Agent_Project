@@ -21,39 +21,48 @@ from app.data import db
 from app.data import repository as repo
 
 
+# The login form shape: username and password.
 class LoginRequest(BaseModel):
     username: str = Field(max_length=50)
     password: str = Field(max_length=200)
 
 
+# The chat message shape: optional session id and the message text.
 class ChatRequest(BaseModel):
     session_id: str | None = Field(default=None, max_length=64)
     message: str
 
 
+# The Confirm click shape: only 'approve' or 'deny' is accepted.
+# Literal[...] = only these exact values.
 class ConfirmRequest(BaseModel):
     decision: Literal["approve", "deny"]
 
 
+# One cart line: product id and quantity (1 to 20).
 class CartLine(BaseModel):
     product_id: int = Field(gt=0)
     qty: int = Field(ge=1, le=20)
 
 
+# The order form shape: 1 to 40 cart lines.
 class OrderRequest(BaseModel):
     items: list[CartLine] = Field(min_length=1, max_length=40)
 
 
+# The new support request shape: category, description and optional order number.
 class NewRequest(BaseModel):
     category: str = Field(max_length=30)
     description: str = Field(min_length=5, max_length=500)
     order_id: int | None = Field(default=None, gt=0)
 
 
+# The resolve form shape: the admin's note.
 class ResolveBody(BaseModel):
     resolution: str = Field(min_length=3, max_length=300)
 
 
+# What /chat and /confirmations send back: session id, answer, tools used, optional confirm card, flag.
 class ChatResponse(BaseModel):
     session_id: str
     answer: str
@@ -62,11 +71,15 @@ class ChatResponse(BaseModel):
     flagged: str | None = None
 
 
+# Builds the agent once and reuses it for every request.
+# @lru_cache = remember the first result.
 @lru_cache
 def get_agent() -> Agent:
     return build_agent()
 
 
+# Runs once at server start: makes sure the database tables exist. 'yield' marks the point where the
+# server runs; code after it would run at shutdown.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_schema()
@@ -78,11 +91,13 @@ customer_only = require_roles("customer")
 admin_only = require_roles("admin")
 
 
+# Converts the agent's ChatResult into the JSON response shape.
 def _resp(r: ChatResult) -> ChatResponse:
     return ChatResponse(session_id=r.session_id, answer=r.answer, tools_used=r.tools_used,
                         pending_approval=r.pending_approval, flagged=r.flagged)
 
 
+# The small 'who am I' dict sent to the browser.
 def _me(p: Principal) -> dict:
     return {"username": p.username, "display_name": p.display_name, "role": p.role}
 
@@ -91,17 +106,20 @@ STATIC_DIR = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")  # style.css and app.js
 
 
+# Serves the main web page (index.html).
 @app.get("/", include_in_schema=False)
 def ui():
     return FileResponse(STATIC_DIR / "index.html")
 
 
+# Simple 'is the server alive' check.
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 
 # ---- authentication ----------------------------------------------------------------
+# POST /auth/login: checks the password and returns a token plus the user's basic info.
 @app.post("/auth/login")
 def login(req: LoginRequest):
     principal = auth.authenticate(req.username, req.password)
@@ -110,12 +128,14 @@ def login(req: LoginRequest):
     return {"token": auth.create_token(principal.username), "user": _me(principal)}
 
 
+# GET /auth/me: tells the browser who the token belongs to.
 @app.get("/auth/me")
 def me(user: Principal = Depends(current_user)):
     return _me(user)
 
 
 # ---- storefront (public catalogue; orders and requests are the customer's own) --------------------
+# GET /products: the public product list, with optional search and category.
 @app.get("/products")
 def products(query: str = "", category: str = "", limit: int = 50):
     with db.session_scope() as s:
@@ -123,6 +143,7 @@ def products(query: str = "", category: str = "", limit: int = 50):
     return {"products": items, "more_available": more}
 
 
+# POST /orders: customer buys the cart directly (the non-chat way). Same safe stock logic.
 @app.post("/orders")
 def place_order(req: OrderRequest, user: Principal = Depends(customer_only)):
     with db.session_scope() as s:
@@ -134,18 +155,21 @@ def place_order(req: OrderRequest, user: Principal = Depends(customer_only)):
     return order
 
 
+# GET /orders: the logged-in customer's own orders.
 @app.get("/orders")
 def my_orders(user: Principal = Depends(customer_only)):
     with db.session_scope() as s:
         return repo.list_orders(s, user.account_id, limit=20)
 
 
+# GET /requests: the logged-in customer's own support requests.
 @app.get("/requests")
 def my_requests(user: Principal = Depends(customer_only)):
     with db.session_scope() as s:
         return repo.list_my_requests(s, user.account_id, limit=30)
 
 
+# POST /requests: the customer opens a support request.
 @app.post("/requests")
 def new_request(req: NewRequest, user: Principal = Depends(customer_only)):
     with db.session_scope() as s:
@@ -158,6 +182,7 @@ def new_request(req: NewRequest, user: Principal = Depends(customer_only)):
 
 
 # ---- admin: what needs resolving (minimal fields only; see repository.py) --------------------------
+# GET /admin/requests: the admin's list of requests (minimal fields only).
 @app.get("/admin/requests")
 def admin_requests(status: Literal["open", "all"] = "open", name: str = "", offset: int = 0,
                    user: Principal = Depends(admin_only)):
@@ -170,6 +195,7 @@ def admin_requests(status: Literal["open", "all"] = "open", name: str = "", offs
     return {"open_total": total, "requests": items, "more_available": more}
 
 
+# POST /admin/requests/{id}/resolve: the admin resolves a request (refunds also update the order).
 @app.post("/admin/requests/{request_id}/resolve")
 def admin_resolve(request_id: int, body: ResolveBody, user: Principal = Depends(admin_only)):
     with db.session_scope() as s:
@@ -181,18 +207,21 @@ def admin_resolve(request_id: int, body: ResolveBody, user: Principal = Depends(
     return done
 
 
+# GET /admin/low-stock: products running low.
 @app.get("/admin/low-stock")
 def admin_low_stock(user: Principal = Depends(admin_only)):
     with db.session_scope() as s:
         return repo.low_stock(s)
 
 
+# GET /admin/restock: the latest restock orders.
 @app.get("/admin/restock")
 def admin_restock(user: Principal = Depends(admin_only)):
     with db.session_scope() as s:
         return repo.list_restock(s, 10)
 
 
+# POST /admin/restock/{id}/receive: the admin marks a delivery as received (stock goes up, once only).
 @app.post("/admin/restock/{restock_id}/receive")
 def admin_receive_restock(restock_id: int, user: Principal = Depends(admin_only)):
     with db.session_scope() as s:
@@ -204,6 +233,7 @@ def admin_receive_restock(restock_id: int, user: Principal = Depends(admin_only)
     return done
 
 
+# GET /admin/alerts: messages that were blocked as attacks (who sent what).
 @app.get("/admin/alerts")
 def admin_alerts(limit: int = 50, user: Principal = Depends(admin_only)):
     """Flagged (malicious) chat messages. Shows who, what category and the message itself."""
@@ -214,12 +244,14 @@ def admin_alerts(limit: int = 50, user: Principal = Depends(admin_only)):
 
 
 # ---- notifications: what the admin did that affects ME (own account only) ----------------------------
+# GET /notifications: the customer's own messages and the unread count.
 @app.get("/notifications")
 def notifications(user: Principal = Depends(customer_only)):
     with db.session_scope() as s:
         return {"unread": repo.count_unread(s, user.account_id), "items": repo.list_notifications(s, user.account_id)}
 
 
+# POST /notifications/read: marks the customer's notifications as read.
 @app.post("/notifications/read")
 def read_notifications(user: Principal = Depends(customer_only)):
     with db.session_scope() as s:
@@ -229,6 +261,8 @@ def read_notifications(user: Principal = Depends(customer_only)):
 
 # ---- chat (any logged-in user; what they may DO is decided by role inside the agent) -------------
 # WHY plain `def` (not async): the agent loop is blocking I/O; FastAPI runs it in a threadpool.
+# POST /chat: sends the user's message to the agent. It is a plain 'def' (not async) because the agent
+# does blocking work; FastAPI runs it in a thread.
 @app.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest, agent: Agent = Depends(get_agent), user: Principal = Depends(current_user)):
     try:
@@ -238,6 +272,7 @@ def chat(req: ChatRequest, agent: Agent = Depends(get_agent), user: Principal = 
 
 
 # ---- confirmations: an admin's own chat-initiated writes wait here for one click ------------------
+# GET /confirmations: the caller's own actions that wait for a click.
 @app.get("/confirmations")
 def pending_confirmations(user: Principal = Depends(current_user)):
     with db.session_scope() as s:
@@ -245,6 +280,7 @@ def pending_confirmations(user: Principal = Depends(current_user)):
     return [{"id": r["id"], "summary": r["summary"], "created_at": r["created_at"]} for r in rows]
 
 
+# POST /confirmations/{id}: the Confirm or Cancel click. The agent checks it again.
 @app.post("/confirmations/{approval_id}", response_model=ChatResponse)
 def confirm(approval_id: str, req: ConfirmRequest, agent: Agent = Depends(get_agent),
             user: Principal = Depends(current_user)):
@@ -257,6 +293,7 @@ def confirm(approval_id: str, req: ConfirmRequest, agent: Agent = Depends(get_ag
 
 
 # ---- audit ----------------------------------------------------------------------------------
+# GET /audit: the diary. Customers see only their own rows, admins see all.
 @app.get("/audit")
 def audit(session_id: str | None = None, limit: int = 100, user: Principal = Depends(current_user)):
     # WHY scoped: customers see only their own activity; admins see everyone's.

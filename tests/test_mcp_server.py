@@ -8,6 +8,7 @@ from app.data.seed import seed
 from app.mcp_server.client import MCPExecutor
 
 
+# Fixture: a temporary SQLite file shared with the MCP child process, restored afterwards.
 @pytest.fixture()
 def file_db(tmp_path, monkeypatch):
     url = f"sqlite:///{tmp_path / 'mcp.db'}"
@@ -26,6 +27,7 @@ def file_db(tmp_path, monkeypatch):
     db._engine, db._factory = saved
 
 
+# Calls a tool through the real MCP server process and gets the right answer back.
 @pytest.mark.skipif(os.environ.get("TEST_DATABASE_URL", "").startswith("postgres"), reason="sqlite file db only")
 def test_mcp_roundtrip(file_db):
     ex = MCPExecutor()

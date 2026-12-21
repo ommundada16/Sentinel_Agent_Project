@@ -4,6 +4,8 @@ from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+# All settings (database URL, Groq key, model, secret key...), read from environment variables or the .env
+# file.
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -21,6 +23,8 @@ class Settings(BaseSettings):
     price_out_per_m: float = 15.0
 
 
+# Returns the one shared Settings object.
+# @lru_cache = it is built once and reused, not re-read every time.
 @lru_cache
 def get_settings() -> Settings:
     return Settings()

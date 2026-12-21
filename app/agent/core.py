@@ -35,6 +35,9 @@ ROLE_BLURB = {
 }
 
 
+# Writes the short 'who is chatting' note that is added to the AI's instructions: name, role and, for
+# customers, their latest orders and what is in them. It comes from the database, so the user cannot fake
+# it by typing.
 def identity_block(p: Principal) -> str:
     # WHY the system (not the user's message) states who is chatting: a user cannot claim to be someone else.
     # It also carries the facts the bot would otherwise ask for ("which order?"), so it never has to.
@@ -54,6 +57,9 @@ def identity_block(p: Principal) -> str:
             f"{facts}Permissions: {ROLE_BLURB[p.role]}\n")
 
 
+# What the agent hands back after one message: the answer text, tools used, and a pending confirmation if
+# one is needed.
+# @dataclass = Python writes __init__ for us from the listed fields.
 @dataclass
 class ChatResult:
     session_id: str
@@ -63,10 +69,14 @@ class ChatResult:
     flagged: str | None = None
 
 
+# Builds one 'tool result' message in the format the conversation history uses.
 def _tool_msg(call_id: str, name: str, content: str) -> dict:
     return {"role": "tool", "tool_call_id": call_id, "name": name, "content": content}
 
 
+# Makes the readable sentence shown on the Confirm card, e.g. 'Place order: 2 x Bananas. Total ...'. It
+# reads real products and prices from the database, never the AI's own numbers. Returns None for tools
+# that need no card.
 def describe_action(tool: str, args: dict) -> str | None:
     """Readable summary of a write for the confirmation card. Uses the same minimal fields admins can see."""
     if tool == "place_order":
@@ -101,6 +111,8 @@ def describe_action(tool: str, args: dict) -> str | None:
             f"({r['category'].replace('_', ' ')}) with note: {args['resolution']}.{effect}")
 
 
+# Cleans the old conversation before a new message: keeps what people SAID, drops old tool results so the
+# AI must look facts up again instead of repeating stale ones.
 def _compact(messages: list[dict]) -> list[dict]:
     """Keep only what was SAID in earlier turns (user and assistant text); drop old tool calls and results,
     so the model has to look things up again and can never answer from stale data."""
@@ -116,12 +128,18 @@ def _compact(messages: list[dict]) -> list[dict]:
     return out
 
 
+# The manager of one chat. It checks the message, asks the AI what to do, checks each tool the AI wants,
+# and runs it only if allowed.
 class Agent:
+    # Receives the AI connection and the tool runner from outside (so tests can pass fakes) and reads the
+    # max number of steps.
     def __init__(self, llm: LLMProvider, executor: ToolExecutor, settings: Settings | None = None):
         self.llm, self.executor = llm, executor
         self.max_steps = (settings or get_settings()).max_steps
 
     # ---- public API -------------------------------------------------------------
+    # Handles ONE new user message. It runs the safety checks in order (valid, owner, not locked, not an
+    # attack, on topic, no pending action) and only then starts the AI loop.
     def chat(self, session_id: str, message: str, principal: Principal) -> ChatResult:
         audit = AuditLogger(session_id, principal.username)
         try:
@@ -156,6 +174,8 @@ class Agent:
         audit.log("user", "user_query", args={"query": clean})
         return self._run(session_id, messages, audit, [], principal)
 
+    # Handles the Confirm or Cancel click. It checks the click is allowed, flips the approval exactly
+    # once, runs the tool if approved, then lets the AI write the reply.
     def resolve_approval(self, approval_id: str, decision: str, approver: Principal) -> ChatResult:
         with db.session_scope() as s:
             info = repo.peek_pending(s, approval_id)
@@ -189,6 +209,9 @@ class Agent:
         return self._run(session_id, messages, audit, tools_used, approver)
 
     # ---- the loop ---------------------------------------------------------------
+    # The main loop: ask the AI, check and run any tools it asks for, show the results back to it, repeat
+    # (at most max_steps times). Stops at a final answer, a Confirm card, or an AI error.
+    # list(dict.fromkeys(x)) = remove duplicates but keep the order.
     def _run(self, session_id: str, messages: list[dict], audit: AuditLogger, tools_used: list[str],
              principal: Principal) -> ChatResult:
         system = SYSTEM_PROMPT + identity_block(principal)
@@ -235,6 +258,9 @@ class Agent:
         self._save(session_id, messages, principal)
         return ChatResult(session_id, safe, list(dict.fromkeys(tools_used)))
 
+    # Judges ONE tool call from the AI: real tool name? valid arguments? allowed for this role? needs a
+    # Confirm click? Returns (text for the AI, pending confirmation or None). Problems go back to the AI
+    # as text instead of crashing.
     def _handle_call(self, session_id: str, call: ToolCall, audit: AuditLogger, tools_used: list[str],
                      principal: Principal):
         """Returns (tool_message_content, pending_confirmation_or_None). Errors go BACK to the model
@@ -272,6 +298,9 @@ class Agent:
             return "", {"id": approval_id, "tool": call.name, "summary": summary, "requested_by": principal.username}
         return self._execute(call.name, args, call.id, audit, tools_used, principal, None), None
 
+    # Actually runs a tool. It adds the verified user id and role itself, calls the tool, cleans the
+    # result as untrusted data, and logs it.
+    # {**args, 'k': v} = copy the dict and add fields.
     def _execute(self, name: str, args: dict, call_id: str, audit: AuditLogger, tools_used: list[str],
                  principal: Principal, approval_status: str | None, extra_notes: str = "") -> str:
         t0 = time.perf_counter()
@@ -289,12 +318,16 @@ class Agent:
                   latency_ms=(time.perf_counter() - t0) * 1000, notes=notes)
         return content
 
+    # Stores the conversation in the database.
+    # @staticmethod = a method that doesn't need 'self'.
     @staticmethod
     def _save(session_id: str, messages: list[dict], principal: Principal) -> None:
         with db.session_scope() as s:
             repo.save_messages(s, session_id, messages, principal.username)
 
 
+# Creates the agent for the web server: picks the tool runner (MCP or local) and the Groq AI connection
+# from settings.
 def build_agent(settings: Settings | None = None) -> Agent:
     from app.agent.providers import get_llm
     from app.mcp_server.client import LocalExecutor, MCPExecutor

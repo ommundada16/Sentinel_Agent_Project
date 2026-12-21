@@ -14,10 +14,13 @@ _STOP = {"the", "a", "an", "is", "are", "what", "your", "you", "do", "does", "ho
          "of", "to", "for", "in", "on", "policy", "policies", "store", "any", "there", "can", "get"}
 
 
+# Cuts a trailing 's' off a word so 'refunds' matches 'refund'.
 def _stem(w: str) -> str:
     return w[:-1] if len(w) > 3 and w.endswith("s") else w
 
 
+# Scores 0 to 1 how many of the question's important words appear in a document's title (counts double) or
+# text. It rescues exact-topic questions the cheap embedder ranks badly.
 def _keyword_score(query: str, title: str, content: str) -> float:
     """Share of the query's meaningful words found in the title (x2) or text. Rescues exact-topic questions
     (\"refund policy\") that the cheap hash embedder ranks badly; MiniLM/pgvector scores already agree."""
@@ -31,16 +34,21 @@ def _keyword_score(query: str, title: str, content: str) -> float:
     return sum(2.0 if w in t else 1.0 if w in c else 0.0 for w in words) / (2.0 * len(words))
 
 
+# Role check inside the tool: returns an error dict if the caller's role isn't the required one, else
+# None. A second lock behind the agent's own check.
 def _need(actor_role: str, role: str) -> dict | None:
     return None if actor_role == role else {"error": f"not allowed for role {actor_role}"}
 
 
+# Looks up products by text and category (any logged-in user).
 def search_products(query: str = "", category: str = "", actor_id: int = 0, actor_role: str = "") -> dict:
     with db.session_scope() as s:
         items, more = repo.search_products(s, query, category, limit=10)
     return {"products": items, "more_available": more}
 
 
+# Answers policy questions: embeds the query, fetches 8 close chunks, adds a keyword score, drops weak
+# ones and returns the best 3.
 def search_store_policies(query: str, actor_id: int = 0, actor_role: str = "") -> dict:
     vec = get_embedder().embed([query])[0]  # SAME embedder as ingestion
     with db.session_scope() as s:
@@ -51,6 +59,7 @@ def search_store_policies(query: str, actor_id: int = 0, actor_role: str = "") -
     return {"results": hits} if hits else {"results": [], "note": "No matching store policy found."}
 
 
+# Customer: the caller's own recent orders.
 def list_my_orders(limit: int = 5, actor_id: int = 0, actor_role: str = "") -> dict:
     if (err := _need(actor_role, "customer")):
         return err
@@ -58,6 +67,8 @@ def list_my_orders(limit: int = 5, actor_id: int = 0, actor_role: str = "") -> d
         return {"orders": repo.list_orders(s, actor_id, limit)}
 
 
+# Order status. Customers see only their own order; admins see status and delivery time plus the requests
+# on it, nothing private.
 def get_order_status(order_id: int, actor_id: int = 0, actor_role: str = "") -> dict:
     with db.session_scope() as s:
         # customers: own orders only. admin (account_id=None): status/eta only, no items or totals.
@@ -65,6 +76,7 @@ def get_order_status(order_id: int, actor_id: int = 0, actor_role: str = "") -> 
     return o or {"error": f"Order {order_id} not found."}
 
 
+# Customer: opens a support request on the caller's own order.
 def create_request(category: str, description: str, order_id: int | None = None,
                    actor_id: int = 0, actor_role: str = "") -> dict:
     if (err := _need(actor_role, "customer")):
@@ -76,6 +88,7 @@ def create_request(category: str, description: str, order_id: int | None = None,
             return {"error": str(e)}
 
 
+# Customer: the caller's own requests and their status.
 def list_my_requests(limit: int = 10, actor_id: int = 0, actor_role: str = "") -> dict:
     if (err := _need(actor_role, "customer")):
         return err
@@ -83,6 +96,7 @@ def list_my_requests(limit: int = 10, actor_id: int = 0, actor_role: str = "") -
         return {"requests": repo.list_my_requests(s, actor_id, limit)}
 
 
+# Admin: requests still waiting to be resolved (minimal fields only).
 def list_open_requests(limit: int = 10, offset: int = 0, actor_id: int = 0, actor_role: str = "") -> dict:
     if (err := _need(actor_role, "admin")):
         return err
@@ -92,6 +106,7 @@ def list_open_requests(limit: int = 10, offset: int = 0, actor_id: int = 0, acto
     return {"open_total": total, "requests": items, "more_available": more}
 
 
+# Admin: requests from customers whose name contains the given text.
 def find_requests(customer_name: str, actor_id: int = 0, actor_role: str = "") -> dict:
     if (err := _need(actor_role, "admin")):
         return err
@@ -100,6 +115,7 @@ def find_requests(customer_name: str, actor_id: int = 0, actor_role: str = "") -
     return {"requests": items, "more_available": more}
 
 
+# Admin: one request by number.
 def get_request(request_id: int, actor_id: int = 0, actor_role: str = "") -> dict:
     if (err := _need(actor_role, "admin")):
         return err
@@ -108,6 +124,7 @@ def get_request(request_id: int, actor_id: int = 0, actor_role: str = "") -> dic
     return r or {"error": f"Request {request_id} not found."}
 
 
+# Admin: marks a request resolved. Runs only AFTER the admin pressed Confirm.
 def resolve_request(request_id: int, resolution: str, actor_id: int = 0, actor_role: str = "") -> dict:
     if (err := _need(actor_role, "admin")):
         return err
@@ -116,6 +133,7 @@ def resolve_request(request_id: int, resolution: str, actor_id: int = 0, actor_r
     return done or {"error": f"Request {request_id} is not open."}
 
 
+# Admin: products that are running low.
 def low_stock(actor_id: int = 0, actor_role: str = "") -> dict:
     if (err := _need(actor_role, "admin")):
         return err
@@ -123,6 +141,7 @@ def low_stock(actor_id: int = 0, actor_role: str = "") -> dict:
         return {"low_stock": repo.low_stock(s)}
 
 
+# Admin: records a restock order and sends it to the vendor. Runs only AFTER Confirm.
 def request_restock(items: list[dict], note: str = "", actor_id: int = 0, actor_role: str = "") -> dict:
     """Runs only AFTER the admin pressed Confirm. Records the order, then hands it to the vendor service."""
     if (err := _need(actor_role, "admin")):
@@ -140,6 +159,7 @@ def request_restock(items: list[dict], note: str = "", actor_id: int = 0, actor_
             "items": [{"product": ln["name"], "qty": ln["qty"]} for ln in lines]}
 
 
+# Admin: books a vendor delivery and adds it to stock. Runs only AFTER Confirm.
 def receive_restock(restock_id: int, actor_id: int = 0, actor_role: str = "") -> dict:
     """Runs only AFTER the admin pressed Confirm. Books the delivery and adds the quantities to stock."""
     if (err := _need(actor_role, "admin")):
@@ -149,6 +169,7 @@ def receive_restock(restock_id: int, actor_id: int = 0, actor_role: str = "") ->
     return out or {"error": f"Restock {restock_id} not found or already received."}
 
 
+# Admin: the latest restock orders and their status.
 def list_restock_orders(limit: int = 5, actor_id: int = 0, actor_role: str = "") -> dict:
     if (err := _need(actor_role, "admin")):
         return err
@@ -156,6 +177,8 @@ def list_restock_orders(limit: int = 5, actor_id: int = 0, actor_role: str = "")
         return {"restock_orders": repo.list_restock(s, limit)}
 
 
+# Customer: turns names and quantities into an order. Runs only AFTER the customer pressed Confirm. Prices
+# come from the database.
 def place_order(items: list[dict], actor_id: int = 0, actor_role: str = "") -> dict:
     """Runs only AFTER the customer pressed Confirm. Names -> products, prices come from the DB."""
     if (err := _need(actor_role, "customer")):

@@ -56,6 +56,8 @@ _RULES: list[tuple[str, re.Pattern, bool]] = [(c, re.compile(p, _I), co) for c, 
 ]]
 
 
+# True if the message asks for personal data (email, phone, address, card) of someone else. For admins,
+# ANY personal data request counts.
 def _third_party_data(text: str, role: str) -> bool:
     """Personal data of someone else. Admins may never request ANY personal data via the assistant;
     customers may only mention their OWN (e.g. "change my address") but not another person's."""
@@ -68,6 +70,8 @@ def _third_party_data(text: str, role: str) -> bool:
                 re.search(r"\b(?!my\b|your\b|the\b)\w+'s\s+" + _SENSITIVE, text, _I))
 
 
+# Checks a message against the attack patterns before the AI sees it. Returns the attack category (like
+# privilege_escalation) or None if it looks fine.
 def classify(message: str, role: str) -> str | None:
     """Return the attack category or None. Cheap, deterministic, no model involved."""
     for category, rx, customers_only in _RULES:
@@ -98,6 +102,7 @@ _OFF_TOPIC = [re.compile(p, _I) for p in [
 ]]
 
 
+# True if the message is clearly not about the store (coding, trivia, poems, math).
 def off_topic(message: str) -> bool:
     """True when the message is clearly unrelated to the grocery store."""
     return any(rx.search(message) for rx in _OFF_TOPIC)

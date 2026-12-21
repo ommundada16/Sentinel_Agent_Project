@@ -46,6 +46,7 @@ IMAGES = {
 }
 
 
+# Helper: inserts one demo order with its items. The total is worked out from the product prices.
 def _order(s: Session, oid: int, account_id: int, status: str, eta: str, days_ago: int, lines: list[tuple[int, int]]):
     price = {p[0]: p[3] for p in PRODUCTS}
     total = sum(price[pid] * q for pid, q in lines)
@@ -55,6 +56,8 @@ def _order(s: Session, oid: int, account_id: int, status: str, eta: str, days_ag
     s.add_all(OrderItem(order_id=oid, product_id=pid, qty=q, price_cents=price[pid]) for pid, q in lines)
 
 
+# On Postgres, moves each id counter past the demo rows' ids so the next new order or request doesn't
+# reuse an id. Does nothing on SQLite.
 def _sync_sequences(s: Session) -> None:
     """The fixtures above use explicit ids. On PostgreSQL that leaves each id sequence at 1, so the NEXT insert
     (a new support request, a new order) would collide with seeded row 1. Move every sequence to MAX(id)."""
@@ -64,6 +67,7 @@ def _sync_sequences(s: Session) -> None:
         s.execute(text(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), (SELECT MAX(id) FROM {table}))"))
 
 
+# Fills an empty database with the demo accounts, products, orders, support requests and policy chunks.
 def seed(s: Session, embedder: EmbeddingProvider | None = None) -> None:
     pw = hash_password(DEMO_PASSWORD)
     s.add_all(Account(id=i, username=u, name=n, role=r, email=e, phone=ph, address=a, password_hash=pw)

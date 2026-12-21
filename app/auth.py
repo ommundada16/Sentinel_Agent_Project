@@ -23,6 +23,9 @@ _failed: dict[str, list[float]] = {}  # username -> recent failed-login timestam
 MAX_FAILS, FAIL_WINDOW = 5, 60
 
 
+# The verified person making a request: username, display name, role, account id. It is rebuilt from the
+# database on every request.
+# frozen=True = it cannot be changed, so nobody can edit the role mid-request.
 @dataclass(frozen=True)
 class Principal:
     """The authenticated person. Built from the DB on EVERY request, so role changes apply at once."""
@@ -34,12 +37,16 @@ class Principal:
 
 
 # ---- passwords ---------------------------------------------------------------------
+# Turns a password into a salted scrypt hash for storing. A random salt makes equal passwords give
+# different hashes.
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
     return f"{salt.hex()}${digest.hex()}"
 
 
+# Checks a typed password against the stored hash. hmac.compare_digest compares in constant time, so
+# timing can't leak how much matched.
 def verify_password(password: str, stored: str) -> bool:
     try:
         salt_hex, digest_hex = stored.split("$")
@@ -50,16 +57,19 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 # ---- tokens ------------------------------------------------------------------------
+# Returns the secret key that signs login tokens (from settings, or a random one made at startup).
 def _secret() -> bytes:
     return (get_settings().secret_key or _RUNTIME_SECRET).encode()
 
 
+# Makes the login 'wristband': username + expiry time, plus a signature made with the secret key.
 def create_token(username: str, ttl: int = TOKEN_TTL_SECONDS) -> str:
     payload = base64.urlsafe_b64encode(json.dumps({"u": username, "exp": time.time() + ttl}).encode()).decode()
     sig = hmac.new(_secret(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}.{sig}"
 
 
+# Checks a token: signature must match and it must not be expired. Returns the username, or None.
 def read_token(token: str) -> str | None:
     try:
         payload, sig = token.rsplit(".", 1)
@@ -73,6 +83,9 @@ def read_token(token: str) -> str | None:
 
 
 # ---- login -------------------------------------------------------------------------
+# The login check. Slows down password guessing (5 failures per minute), checks the password, and returns
+# a Principal or None. It hashes even for unknown users so the timing doesn't reveal which usernames
+# exist.
 def authenticate(username: str, password: str) -> Principal | None:
     key = username.strip().lower()
     now = time.time()
@@ -90,6 +103,7 @@ def authenticate(username: str, password: str) -> Principal | None:
     return Principal(row["username"], row["name"], row["role"], row["id"])
 
 
+# Looks a username up in the database and returns a fresh Principal, or None.
 def principal_for(username: str) -> Principal | None:
     with db.session_scope() as s:
         row = repo.get_account(s, username)
@@ -99,6 +113,8 @@ def principal_for(username: str) -> Principal | None:
 
 
 # ---- FastAPI dependencies ---------------------------------------------------------------
+# FastAPI dependency: reads the Bearer token from the request header and returns the Principal, or answers
+# 401 'Please log in'.
 def current_user(authorization: str | None = Header(default=None)) -> Principal:
     token = authorization.removeprefix("Bearer ").strip() if authorization else ""
     username = read_token(token) if token else None
@@ -108,7 +124,10 @@ def current_user(authorization: str | None = Header(default=None)) -> Principal:
     return principal
 
 
+# Makes a FastAPI dependency that only lets the given roles through (403 for others).
+# Returning a function from a function is how one checker gets reused for 'customer' and 'admin'.
 def require_roles(*roles: str):
+    # The actual check: the logged-in user's role must be in the allowed list.
     def dep(user: Principal = Depends(current_user)) -> Principal:
         if user.role not in roles:
             raise HTTPException(403, f"Your role ({user.role}) cannot do this.")

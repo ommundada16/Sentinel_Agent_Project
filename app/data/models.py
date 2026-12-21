@@ -8,14 +8,18 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 EMBED_DIM = 384  # all-MiniLM-L6-v2 output size
 
 
+# Returns the current time in UTC. Used as the default for 'created at' columns.
 def _now() -> datetime:
     return datetime.now(UTC)
 
 
+# Parent of all table classes. SQLAlchemy uses it to know which classes are database tables.
 class Base(DeclarativeBase):
     pass
 
 
+# Table of logins (customers and admins). Email, phone and address are private; no chatbot tool ever reads
+# them.
 class Account(Base):
     """A login. role = customer | admin. Email/phone/address are PERSONAL data: only the account owner's
     own screens ever read them; no chatbot tool selects these columns."""
@@ -31,6 +35,7 @@ class Account(Base):
     address: Mapped[str] = mapped_column(String(300), default="")
 
 
+# Table of things we sell, with price in paise (cents), unit and stock count.
 class Product(Base):
     __tablename__ = "products"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -43,6 +48,7 @@ class Product(Base):
     image_url: Mapped[str] = mapped_column(String(300), default="")
 
 
+# Table of orders: who placed it, status, total and delivery estimate.
 class Order(Base):
     __tablename__ = "orders"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -53,6 +59,8 @@ class Order(Base):
     eta: Mapped[str] = mapped_column(String(50), default="")
 
 
+# Table of the lines inside an order. The price is copied here so later price changes don't rewrite
+# history.
 class OrderItem(Base):
     __tablename__ = "order_items"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -62,6 +70,7 @@ class OrderItem(Base):
     price_cents: Mapped[int] = mapped_column(Integer)
 
 
+# Table of customer problems (missing item, refund...) that an admin resolves.
 class SupportRequest(Base):
     __tablename__ = "support_requests"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -76,6 +85,7 @@ class SupportRequest(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+# Table of the diary: one row per important step, for checking later who did what.
 class AuditLog(Base):
     __tablename__ = "audit_log"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -94,6 +104,7 @@ class AuditLog(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
 
 
+# Table of policy text pieces with their search vectors (used to answer policy questions).
 class DocChunk(Base):
     __tablename__ = "doc_chunks"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -106,6 +117,7 @@ class DocChunk(Base):
     metadata_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
+# Table that keeps each conversation, so the web server itself stays stateless.
 class ChatSession(Base):
     """Conversation state lives in the DB, not process memory => API stays stateless."""
 
@@ -116,6 +128,7 @@ class ChatSession(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+# Table of restock requests sent to the vendor, and whether the delivery has arrived.
 class RestockOrder(Base):
     """What the admin asked the vendor to deliver. Sent only after the admin pressed Confirm."""
 
@@ -130,6 +143,7 @@ class RestockOrder(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+# Table of messages for customers, like 'your refund was approved'.
 class Notification(Base):
     """A message for a customer, e.g. 'your refund request was resolved'. Created when the admin acts."""
 
@@ -141,6 +155,7 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+# Table of actions waiting for a Confirm click (place order, resolve request, restock...).
 class PendingApproval(Base):
     """A write the chatbot wants to do that needs an explicit admin confirmation."""
 

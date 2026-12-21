@@ -15,6 +15,9 @@ CHUNK_WORDS = 150
 OVERLAP_WORDS = 25  # WHY overlap: a sentence cut at a boundary still appears whole in one chunk
 
 
+# Cuts a long text into pieces of about 150 words that overlap by 25 words, so a sentence on a border
+# still appears whole in one piece.
+# range(0, n, step) walks the word list in jumps of 'step'.
 def chunk_text(text: str, size: int = CHUNK_WORDS, overlap: int = OVERLAP_WORDS) -> list[str]:
     words = text.split()
     if not words:
@@ -23,6 +26,7 @@ def chunk_text(text: str, size: int = CHUNK_WORDS, overlap: int = OVERLAP_WORDS)
     return [" ".join(words[i:i + size]) for i in range(0, max(len(words) - overlap, 1), step)]
 
 
+# Splits one document into chunks, turns each into a vector and stores them. Returns how many chunks.
 def ingest_text(s: Session, embedder: EmbeddingProvider, doc_id: str, title: str, text: str) -> int:
     chunks = chunk_text(text)
     vectors = embedder.embed(chunks)
@@ -34,6 +38,8 @@ def ingest_text(s: Session, embedder: EmbeddingProvider, doc_id: str, title: str
     return len(chunks)
 
 
+# Wipes the stored policy chunks and reloads every .txt file in the corpus folder. The first line of each
+# file is its title.
 def ingest_corpus(s: Session, embedder: EmbeddingProvider, corpus_dir: Path = CORPUS_DIR) -> int:
     repo.clear_doc_chunks(s)
     total = 0

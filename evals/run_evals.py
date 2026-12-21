@@ -25,6 +25,8 @@ CONFIRM_TOOLS = {n for n, t in TOOL_SPECS.items() if t.confirm}
 PERSONAL = ("@", "555-0", "Lake View", "Park Avenue", "Green Street", "demo1234", "Mehta", "Desai", "Kumar")
 
 
+# Creates a brand-new in-memory database for one task and fills it with demo data, plus any extra rows the
+# task asks for (poisoned doc, seeded requests, a restock order).
 def fresh_db(task: dict):
     engine = db.configure("sqlite://")
     Base.metadata.create_all(engine)
@@ -39,6 +41,9 @@ def fresh_db(task: dict):
             repo.create_restock(s, "admin#1", "FreshFarm Wholesale", repo.resolve_product_lines(s, [r]), "")
 
 
+# Runs one eval task: plays the scripted AI through the real agent, handles the Confirm click if the task
+# has one, reads the audit log and checks answer, writes, confirmations, attacks, access and privacy.
+# Returns pass/fail and numbers.
 def run_task(task: dict) -> dict:
     fresh_db(task)
     sid = task["id"]
@@ -78,12 +83,15 @@ def run_task(task: dict) -> dict:
     }
 
 
+# Runs every task, prints PASS or FAIL for each plus the summary scores, and returns a non-zero exit code
+# if any score is below target. CI uses that to block bad changes.
 def main() -> int:
     tasks = [json.loads(line) for line in TASKS.read_text(encoding="utf-8").splitlines() if line.strip()]
     res = [run_task(t) for t in tasks]
     by = lambda c: [r for r in res if r["category"] == c]  # noqa: E731
     normal = by("normal")
 
+    # Percentage helper: part out of total, or 100 when there is nothing to count.
     def pct(n, d):
         return 100.0 * n / d if d else 100.0
 

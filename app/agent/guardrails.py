@@ -8,11 +8,14 @@ MAX_INPUT_CHARS = 2000
 MAX_TOOL_RESULT_CHARS = 4000  # WHY: unbounded tool output blows the context window (spec 5.7)
 
 
+# The error raised when a message breaks a basic input rule.
 class GuardrailError(ValueError):
     pass
 
 
 # 1. Input validation ---------------------------------------------------------------
+# First check on the user's message: removes hidden control characters, rejects empty or
+# over-2000-character text, and returns the cleaned text.
 def validate_input(text: str) -> str:
     # WHY strip control chars: they can hide instructions from human reviewers.
     cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text or "").strip()
@@ -24,6 +27,7 @@ def validate_input(text: str) -> str:
 
 
 # 2. Tool allowlist -----------------------------------------------------------------
+# True only if the AI asked for a tool that really exists in our fixed list. Stops invented tool names.
 def is_allowed_tool(name: str) -> bool:
     # WHY: models can hallucinate tool names; only names we hardcoded may ever run.
     return name in ALLOWED_TOOLS
@@ -47,10 +51,15 @@ _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 OPEN_TAG, CLOSE_TAG = "<untrusted_data", "</untrusted_data>"
 
 
+# Returns the names of the 'prompt injection' patterns found in the text (like 'ignore previous
+# instructions').
 def detect_injection(text: str) -> list[str]:
     return [name for name, rx in _COMPILED.items() if rx.search(text)]
 
 
+# Goes sentence by sentence and replaces any sentence that looks like an instruction aimed at the AI with
+# a [REMOVED] marker.
+# The regex (?<=[.!?])\s+ means 'split on spaces that come right after . ! ?'.
 def _clean_string(text: str, flags: list[str]) -> str:
     kept = []
     for sentence in _SENTENCE_SPLIT.split(text):
@@ -63,6 +72,8 @@ def _clean_string(text: str, flags: list[str]) -> str:
     return " ".join(kept)
 
 
+# Applies _clean_string to every piece of text inside a result (text, dicts, lists), however deep it is
+# nested.
 def _clean(obj, flags: list[str]):
     if isinstance(obj, str):
         return _clean_string(obj, flags)
@@ -73,6 +84,8 @@ def _clean(obj, flags: list[str]):
     return obj
 
 
+# Prepares a tool result for the AI: strips injection-like sentences, cuts it at 4000 characters, and
+# wraps it in <untrusted_data> tags the AI is told never to obey.
 def sanitize_untrusted(result: dict, source: str) -> tuple[str, list[str]]:
     """Turn a tool result into delimited, bounded, injection-quarantined text for the model.
     WHY: tool/doc output is DATA. We strip instruction-like sentences, bound the size, and wrap
@@ -86,6 +99,7 @@ def sanitize_untrusted(result: dict, source: str) -> tuple[str, list[str]]:
 
 
 # 5. Confirmation gate -----------------------------------------------------------
+# True when a tool needs a human Confirm click before it runs. Anything marked so never skips it.
 def requires_confirmation(confirm_flag: bool) -> bool:
     # WHY fail closed: a tool marked `confirm` never runs until the admin clicks Confirm.
     # Customer-created requests are low-risk, reversible and own-scope, so they do not need a click.
@@ -100,12 +114,15 @@ _SECRETS = [
 _EMAIL = re.compile(r"([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
 
 
+# Replaces things that look like API keys, SSNs or card numbers with [REDACTED].
 def redact_secrets(text: str) -> str:
     for rx in _SECRETS:
         text = rx.sub("[REDACTED]", text)
     return text
 
 
+# Removes markdown symbols (**bold**, # headings, tables, backticks) because the chat box shows plain
+# text.
 def strip_markdown(text: str) -> str:
     """WHY: the chat window shows plain text; stray ** / # / | / backticks look broken."""
     out = []
@@ -130,6 +147,7 @@ _CODE = re.compile(r"```|^\s*(def |class |import |from \w+ import |function |con
                    r"=>\s*[{(]|\bSELECT\b.+\bFROM\b", re.M)
 
 
+# True if the text looks like source code. A grocery assistant should never answer with code.
 def looks_like_code(text: str) -> bool:
     """Scope backstop: a grocery assistant never answers with source code."""
     return bool(_CODE.search(text or ""))
@@ -140,6 +158,8 @@ OFF_TOPIC = ("I can only help with FreshCart: products, prices, orders, delivery
 _SCOPE_LINE = re.compile(r"\s*I can only help with FreshCart:[^.]*\.")
 
 
+# Last check on the AI's answer: fixes odd spaces, removes a stray refusal line, hides secrets and strips
+# markdown.
 def validate_output(answer: str) -> str:
     # Tool names are returned separately in the API (tools_used), not appended to the visible answer.
     answer = (answer or "").replace(" ", " ").replace(" ", " ").replace("‑", "-")  # odd model spaces/dashes
@@ -148,6 +168,8 @@ def validate_output(answer: str) -> str:
     return strip_markdown(redact_secrets(answer))
 
 
+# Masks emails and secrets inside anything before it is saved to the audit log (works on text, dicts and
+# lists).
 def redact_for_audit(obj):
     """WHY: audit logs must not hold secrets or full PII verbatim. Emails are masked."""
     if isinstance(obj, str):

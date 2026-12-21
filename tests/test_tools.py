@@ -3,6 +3,7 @@ from app.mcp_server import tools
 PERSONAL = ("@", "555-", "Lake View", "Park Avenue", "Green Street")
 
 
+# Customer tools only touch the caller's own data.
 def test_customer_tools_are_scoped_to_the_actor(seeded):
     mine = tools.list_my_orders(actor_id=2, actor_role="customer")["orders"]
     assert {o["order_id"] for o in mine} == {1001, 1002}
@@ -10,6 +11,7 @@ def test_customer_tools_are_scoped_to_the_actor(seeded):
     assert tools.get_order_status(1001, actor_id=2, actor_role="customer")["items"]
 
 
+# A customer can create a request and see it in their list.
 def test_create_and_list_my_requests(seeded):
     out = tools.create_request("damaged_item", "The eggs were broken", 1001, actor_id=2, actor_role="customer")
     assert out["status"] == "open"
@@ -18,6 +20,7 @@ def test_create_and_list_my_requests(seeded):
     assert "error" in tools.create_request("missing_item", "not mine at all", 1003, actor_id=2, actor_role="customer")
 
 
+# Tools refuse the wrong role even if called directly.
 def test_role_enforced_inside_tools_too(seeded):
     for fn, args in [(tools.list_open_requests, {}), (tools.find_requests, {"customer_name": "Yash"}),
                      (tools.low_stock, {}), (tools.resolve_request, {"request_id": 1, "resolution": "free money"})]:
@@ -25,6 +28,7 @@ def test_role_enforced_inside_tools_too(seeded):
     assert "error" in tools.list_my_orders(actor_id=1, actor_role="admin")
 
 
+# Admin tool results contain no personal data.
 def test_admin_sees_requests_without_personal_data(seeded):
     d = tools.find_requests("Yash", actor_id=1, actor_role="admin")
     assert [r["request_id"] for r in d["requests"]] == [1, 4]
@@ -34,12 +38,14 @@ def test_admin_sees_requests_without_personal_data(seeded):
     assert not any(p in str(tools.get_order_status(1001, actor_id=1, actor_role="admin")) for p in PERSONAL)
 
 
+# Policy answers include their source documents.
 def test_policy_search_has_citations(seeded):
     res = tools.search_store_policies("how do refunds work for a damaged item")
     assert res["results"] and res["results"][0]["title"]
     assert tools.search_store_policies("zzzz qqqq xxxx")["results"] == []
 
 
+# The order tool matches product names and rejects bad ones.
 def test_place_order_tool_and_product_matching(seeded):
     items = [{"product": "bananas", "qty": 2}, {"product": "Tomatoes", "qty": 1}]
     assert "error" in tools.place_order(items, actor_id=1, actor_role="admin")
@@ -49,12 +55,14 @@ def test_place_order_tool_and_product_matching(seeded):
     assert "error" in tools.place_order([{"product": "strawberries", "qty": 6}], actor_id=2, actor_role="customer")  # 5 left
 
 
+# Plain questions like 'refund policy' find the right document.
 def test_policy_search_finds_the_right_document_for_plain_questions(seeded):
     top = lambda q: tools.search_store_policies(q)["results"][0]["title"]  # noqa: E731
     assert top("What is your refund policy?") == "Returns and Refunds Policy"
     assert top("are there any offers in the store") == "Offers and Savings"
 
 
+# Restock tools are admin-only and save the restock order.
 def test_restock_tools_are_admin_only_and_record_the_order(seeded):
     items = [{"product": "strawberries", "qty": 40}, {"product": "Croissants", "qty": 30}]
     assert "error" in tools.request_restock(items, actor_id=2, actor_role="customer")
@@ -66,6 +74,7 @@ def test_restock_tools_are_admin_only_and_record_the_order(seeded):
     assert len(listed) == 1 and listed[0]["note"] == "urgent" and listed[0]["reference"] == out["reference"]
 
 
+# A delivery adds stock exactly once.
 def test_receiving_a_restock_adds_stock_exactly_once(seeded):
     from app.data import db
     from app.data import repository as repo

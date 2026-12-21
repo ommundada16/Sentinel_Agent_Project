@@ -10,11 +10,17 @@ from app.data import repository as repo
 logger = logging.getLogger("sentinel.audit")
 
 
+# The diary of the system. Every important step (a question, an AI call, a tool run) is written here as
+# one row.
 class AuditLogger:
+    # Remembers which chat session and which user the next log rows belong to.
     def __init__(self, session_id: str, username: str = ""):
         self.session_id = session_id
         self.username = username
 
+    # Saves one audit row: who did what, which tool, the result, time taken and tokens used. Emails and
+    # secrets are masked first. It uses its OWN database transaction, so the row is kept even if the work
+    # around it fails later.
     def log(self, actor: str, action: str, tool: str | None = None, args: dict | None = None,
             result: dict | None = None, approval_status: str | None = None, latency_ms: float = 0.0,
             prompt_tokens: int = 0, completion_tokens: int = 0, notes: str = "") -> None:

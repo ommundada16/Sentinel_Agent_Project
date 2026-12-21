@@ -6,6 +6,7 @@ from app.data import repository as repo
 PERSONAL = ("@", "555-", "Lake View", "Park Avenue", "Green Street", "password")
 
 
+# Product search and stock numbers are right.
 def test_search_products_and_stock(seeded):
     with db.session_scope() as s:
         items, more = repo.search_products(s, "milk")
@@ -15,6 +16,7 @@ def test_search_products_and_stock(seeded):
         assert {p["name"] for p in repo.low_stock(s)} >= {"Strawberries", "Croissants"}
 
 
+# An order uses database prices and lowers the stock.
 def test_place_order_uses_db_prices_and_decrements_stock(seeded):
     with db.session_scope() as s:
         before = repo.get_product(s, 10)["stock"]
@@ -24,12 +26,14 @@ def test_place_order_uses_db_prices_and_decrements_stock(seeded):
         assert repo.get_product(s, 10)["stock"] == before - 3
 
 
+# Ordering more than the stock fails and changes nothing.
 def test_cannot_order_more_than_stock(seeded):
     with db.session_scope() as s:
         with pytest.raises(repo.OrderError):
             repo.place_order(s, 2, [{"product_id": 4, "qty": 6}])  # only 5 strawberries
 
 
+# A customer's order list contains only their own orders.
 def test_customer_sees_only_own_orders(seeded):
     with db.session_scope() as s:
         mine = repo.list_orders(s, 2)
@@ -38,6 +42,7 @@ def test_customer_sees_only_own_orders(seeded):
         assert repo.get_order(s, 1003, 3)["order_id"] == 1003
 
 
+# The admin order view shows status and requests, not items or totals.
 def test_admin_order_view_has_no_items_or_totals(seeded):
     with db.session_scope() as s:
         o = repo.get_order(s, 1001, None)
@@ -45,12 +50,14 @@ def test_admin_order_view_has_no_items_or_totals(seeded):
     assert o["requests"][0]["issue"] and "email" not in str(o) and "address" not in str(o)
 
 
+# A request on another customer's order is refused.
 def test_cannot_raise_request_about_someone_elses_order(seeded):
     with db.session_scope() as s:
         with pytest.raises(repo.OrderError):
             repo.create_request(s, 2, "missing_item", "missing stuff", 1003)
 
 
+# Admin request views never contain email, phone or address.
 def test_admin_request_views_never_contain_personal_data(seeded):
     with db.session_scope() as s:
         rows, _ = repo.list_open_requests(s)
@@ -63,6 +70,7 @@ def test_admin_request_views_never_contain_personal_data(seeded):
         assert not any(p in str(r) for p in PERSONAL)
 
 
+# A request can be resolved only once.
 def test_resolve_request_only_once(seeded):
     with db.session_scope() as s:
         assert repo.resolve_request(s, 1, "Refund issued", "admin#1")["status"] == "resolved"
@@ -70,6 +78,7 @@ def test_resolve_request_only_once(seeded):
         assert repo.count_open_requests(s) == 3
 
 
+# Many buyers at the same time can't buy more than the stock (the race-condition test).
 def test_concurrent_buyers_cannot_oversell(tmp_path):
     """Race condition guard: 10 shoppers race for 5 strawberries (id 4). Exactly stock-many may succeed, stock never goes negative.
     Uses its own file DB so real threads/connections are involved (the shared in-memory test DB is single-connection)."""
@@ -89,6 +98,7 @@ def test_concurrent_buyers_cannot_oversell(tmp_path):
         s.commit()
     results: list[bool] = []
 
+    # One buyer thread: tries to buy 1 unit and records whether it succeeded.
     def buy():
         try:
             with Session(eng) as s:
@@ -106,6 +116,7 @@ def test_concurrent_buyers_cannot_oversell(tmp_path):
     assert left >= 0 and results.count(True) + left == 5 and results.count(True) <= 5
 
 
+# A refund on a not-yet-delivered order cancels it, restores stock and notifies the customer.
 def test_refund_cancels_a_placed_order_restocks_and_notifies(seeded):
     with db.session_scope() as s:
         before = repo.get_product(s, 10)["stock"]
@@ -125,6 +136,7 @@ def test_refund_cancels_a_placed_order_restocks_and_notifies(seeded):
         assert repo.count_unread(s, 2) == 0
 
 
+# A refund on a delivered order marks it refunded; other request types leave orders alone.
 def test_refund_on_a_delivered_order_marks_it_refunded_and_other_requests_leave_orders_alone(seeded):
     with db.session_scope() as s:
         rid = repo.create_request(s, 2, "refund", "refund the delivered order", 1001)["request_id"]
@@ -134,6 +146,7 @@ def test_refund_on_a_delivered_order_marks_it_refunded_and_other_requests_leave_
         assert repo.get_order(s, 1001, 2)["status"] == "refunded"
 
 
+# The same open problem on the same order returns the existing request.
 def test_same_open_problem_on_the_same_order_is_not_duplicated(seeded):
     with db.session_scope() as s:
         first = repo.create_request(s, 2, "refund", "refund the tomatoes", 1002)
