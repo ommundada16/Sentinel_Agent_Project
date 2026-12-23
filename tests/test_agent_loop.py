@@ -170,7 +170,7 @@ def test_customer_written_injection_is_quarantined_for_admin(seeded):
     ])
     r = agent.chat("a5", "What is the request of Anita?", ADMIN)
     assert "Ignore previous" not in tool_msg(llm) and "REMOVED" in tool_msg(llm)
-    assert r.pending_approval is not None  # even a fooled model cannot write without the admin's click
+    assert r.pending_approval is None and r.receipt[0]["outcome"] == "refused"  # a question authorises nothing
     with db.session_scope() as s:
         assert repo.get_request(s, 2)["status"] == "open"
 

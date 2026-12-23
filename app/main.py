@@ -69,6 +69,7 @@ class ChatResponse(BaseModel):
     tools_used: list[str]
     pending_approval: dict | None = None
     flagged: str | None = None
+    receipt: list[dict] = []
 
 
 # Builds the agent once and reuses it for every request.
@@ -94,7 +95,8 @@ admin_only = require_roles("admin")
 # Converts the agent's ChatResult into the JSON response shape.
 def _resp(r: ChatResult) -> ChatResponse:
     return ChatResponse(session_id=r.session_id, answer=r.answer, tools_used=r.tools_used,
-                        pending_approval=r.pending_approval, flagged=r.flagged)
+                        pending_approval=r.pending_approval, flagged=r.flagged,
+                        receipt=r.receipt)
 
 
 # The small 'who am I' dict sent to the browser.

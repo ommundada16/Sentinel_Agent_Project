@@ -30,6 +30,13 @@ class LLMResponse:
     completion_tokens: int = 0
 
 
+# Raised when the provider's request limit is used up and a short wait will not help.
+class QuotaError(RuntimeError):
+    def __init__(self, wait_seconds: float, daily: bool):
+        super().__init__(f"429 rate limit ({'daily' if daily else 'short-term'}), retry after {wait_seconds:.0f}s")
+        self.wait_seconds, self.daily = wait_seconds, daily
+
+
 # A promise: anything with complete(system, messages, tools) can act as the AI.
 class LLMProvider(Protocol):
     # Sends the conversation to the AI and returns its reply.
@@ -110,7 +117,12 @@ class GroqProvider:
                 continue
             if r.status_code not in (429, 500, 502, 503) or attempt == 2:
                 break
-            time.sleep(min(float(r.headers.get("retry-after", 2)), 8))
+            wait = float(r.headers.get("retry-after", 2))
+            if wait > 8:  # retrying sooner cannot work and only keeps the user waiting
+                break
+            time.sleep(wait)
+        if r.status_code == 429:
+            raise QuotaError(float(r.headers.get("retry-after", 2)), "per day" in r.text)
         r.raise_for_status()
         data = r.json()
         msg = data["choices"][0]["message"]

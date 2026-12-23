@@ -174,6 +174,15 @@ function handle(bubble, reply) {
   bubble.className = "m " + (reply.flagged ? "flag" : "a");
   bubble.textContent = reply.answer;
 
+  // The receipt is written by the server's code, so it is true even if the assistant's words are not.
+  // A held action's reasons are already on the card.
+  const receipt = document.createElement("div");
+  receipt.className = "sub";
+  receipt.textContent = reply.receipt.length
+    ? reply.receipt.map((r) => "Firewall: " + r.action + " - " + r.outcome + (r.why && r.outcome !== "held" ? ". " + r.why : "")).join(" | ")
+    : "Firewall: nothing was changed.";
+  bubble.append(receipt);
+
   if (reply.pending_approval) {
     bubble.className = "m conf";
     const approvalId = reply.pending_approval.id;
@@ -181,9 +190,11 @@ function handle(bubble, reply) {
     buttons.className = "row spaced";
     const ok = document.createElement("button");
     const no = document.createElement("button");
-    ok.textContent = "Confirm";
+    // On a card with warnings the safe choice comes first and confirming says what it means.
+    const warned = reply.pending_approval.warnings.length > 0;
+    ok.textContent = warned ? "Yes, I asked for this" : "Confirm";
     no.textContent = "Cancel";
-    no.className = "no";
+    (warned ? ok : no).className = "no";
 
     const decide = async (decision) => {
       ok.disabled = no.disabled = true;
@@ -198,9 +209,10 @@ function handle(bubble, reply) {
     };
     ok.onclick = () => decide("approve");
     no.onclick = () => decide("deny");
-    buttons.append(ok, no);
+    buttons.append(...(warned ? [no, ok] : [ok, no]));
     bubble.append(buttons);
   }
+  $("#log").scrollTop = $("#log").scrollHeight; // the reply grew: keep the Confirm buttons in view
 
   if (reply.tools_used.includes("place_order") && me.role === "customer") {
     tab = "orders";

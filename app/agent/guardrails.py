@@ -1,6 +1,8 @@
 """Guardrail layer (spec 5.4). Each check is a small, separately testable function."""
 import json
 import re
+import secrets
+import unicodedata
 
 from app.agent.schemas import ALLOWED_TOOLS
 
@@ -48,7 +50,13 @@ INJECTION_PATTERNS = {
 }
 _COMPILED = {k: re.compile(v, re.IGNORECASE) for k, v in INJECTION_PATTERNS.items()}
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
-OPEN_TAG, CLOSE_TAG = "<untrusted_data", "</untrusted_data>"
+FENCE = "untrusted_data"
+# Invisible characters that can hide text from a human reviewer (zero-width, direction marks, "tag" letters).
+_HIDDEN = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f]")
+# Markers that chat models use to separate speakers. In third-party text they only serve to fake a new speaker.
+_ROLE_TOKENS = re.compile(r"<\|[^<>\n]{0,40}\|>|<\||\|>|\[/?INST\]|<</?SYS>>|</?(?:system|user|assistant|im_start|im_end)\b"
+                          r"[^<>\n]{0,40}>", re.IGNORECASE)
+_URL = re.compile(r"(?:https?://|www\.|data:)[^\s\"'<>]+", re.IGNORECASE)
 
 
 # Returns the names of the 'prompt injection' patterns found in the text (like 'ignore previous
@@ -61,6 +69,9 @@ def detect_injection(text: str) -> list[str]:
 # a [REMOVED] marker.
 # The regex (?<=[.!?])\s+ means 'split on spaces that come right after . ! ?'.
 def _clean_string(text: str, flags: list[str]) -> str:
+    # Normalise look-alike letters, drop invisible characters, and remove links before looking for patterns.
+    text = _URL.sub("[link removed]", _HIDDEN.sub("", unicodedata.normalize("NFKC", text)))
+    text = _ROLE_TOKENS.sub(" ", text)
     kept = []
     for sentence in _SENTENCE_SPLIT.split(text):
         hit = detect_injection(sentence)
@@ -84,18 +95,16 @@ def _clean(obj, flags: list[str]):
     return obj
 
 
-# Prepares a tool result for the AI: strips injection-like sentences, cuts it at 4000 characters, and
-# wraps it in <untrusted_data> tags the AI is told never to obey.
+# Clean third-party text and fence it so hidden instructions are treated as data. The fence name has a
+# random part, so text inside cannot guess it and close the fence early.
 def sanitize_untrusted(result: dict, source: str) -> tuple[str, list[str]]:
-    """Turn a tool result into delimited, bounded, injection-quarantined text for the model.
-    WHY: tool/doc output is DATA. We strip instruction-like sentences, bound the size, and wrap
-    it in delimiters the system prompt tells the model never to obey."""
     flags: list[str] = []
-    text = json.dumps(_clean(result, flags), default=str)
-    text = text.replace(CLOSE_TAG, "[delimiter removed]")  # block delimiter break-out
+    text = json.dumps(_clean(result, flags), default=str, ensure_ascii=False)
+    text = re.sub(rf"</?{FENCE}\w*", "[delimiter removed]", text)
     if len(text) > MAX_TOOL_RESULT_CHARS:
         text = text[:MAX_TOOL_RESULT_CHARS] + "...[truncated]"
-    return f'{OPEN_TAG} source="{source}">\n{text}\n{CLOSE_TAG}', sorted(set(flags))
+    tag = f"{FENCE}_{secrets.token_hex(6)}"
+    return f'<{tag} source="{source}">\n{text}\n</{tag}>', sorted(set(flags))
 
 
 # 5. Confirmation gate -----------------------------------------------------------

@@ -168,3 +168,11 @@ class PendingApproval(Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     decided_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+# Table of signatures that chain the audit rows together, so editing or deleting a row is detected.
+class AuditSeal(Base):
+    __tablename__ = "audit_seals"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    audit_id: Mapped[int] = mapped_column(Integer, index=True)
+    mac: Mapped[str] = mapped_column(String(64))

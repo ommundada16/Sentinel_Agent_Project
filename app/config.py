@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     embedding_provider: str = "hash"
     tool_transport: str = "mcp"
     max_steps: int = 8
+    provenance_enabled: bool = True  # the gate that ties every write to the user's own words
+    writes_frozen: bool = False  # emergency stop: no tool may change anything
     # Signs login tokens. Empty => a random per-process key (everyone is logged out on restart).
     secret_key: str = ""
     # Rough USD per 1M tokens, only for the audit-log cost estimate.

@@ -1,9 +1,10 @@
 """The agent loop: explicit, bounded, no framework.
 
-malicious-request filter -> validate input -> LLM -> for each tool call: allowlist -> schema -> ROLE CHECK ->
-confirmation gate -> inject the verified actor -> execute via MCP -> sanitize result as untrusted data ->
-audit -> feed back -> repeat (max_steps) -> validated answer.
+malicious-request filter -> validate input -> mandate from the user's words -> LLM -> for each tool call:
+allowlist -> schema -> ROLE CHECK -> PROVENANCE -> confirmation gate -> LAST CHECK -> inject the verified
+actor -> execute via MCP -> fence the result as untrusted data -> audit -> repeat (max_steps) -> answer + receipt.
 """
+import json
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -12,10 +13,10 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from app.agent import authz, security
+from app.agent import authz, lastcheck, provenance, security
 from app.agent import guardrails as g
 from app.agent.audit import AuditLogger
-from app.agent.providers import LLMProvider, LLMResponse, ToolCall
+from app.agent.providers import LLMProvider, LLMResponse, QuotaError, ToolCall
 from app.agent.schemas import TOOL_SPECS, llm_tool_definitions
 from app.auth import Principal
 from app.config import Settings, get_settings
@@ -67,6 +68,25 @@ class ChatResult:
     tools_used: list[str] = field(default_factory=list)
     pending_approval: dict | None = None
     flagged: str | None = None
+    receipt: list[dict] = field(default_factory=list)  # what really happened, written by code, not the AI
+
+
+# One receipt line about an action that changes something.
+def _note(tool: str, outcome: str, why: str = "") -> dict:
+    return {"action": tool.replace("_", " "), "outcome": outcome, "why": why}
+
+
+# The database facts a write's target may be traced to, limited to what this user may see.
+def trusted_records(p: Principal) -> dict:
+    with db.session_scope() as s:
+        records = {"products": [x["name"] for x in repo.search_products(s, limit=50)[0]]}
+        if p.role == "customer":
+            records["orders"] = [{"order_id": o["order_id"], "products": [i["product"] for i in o["items"]]}
+                                 for o in repo.list_orders(s, p.account_id, limit=6)]
+        else:
+            records["requests"] = repo.list_open_requests(s, limit=50)[0]
+            records["restocks"] = [r["restock_id"] for r in repo.list_restock(s, 50) if r["status"] == "sent"]
+    return records
 
 
 # Builds one 'tool result' message in the format the conversation history uses.
@@ -79,6 +99,10 @@ def _tool_msg(call_id: str, name: str, content: str) -> dict:
 # that need no card.
 def describe_action(tool: str, args: dict) -> str | None:
     """Readable summary of a write for the confirmation card. Uses the same minimal fields admins can see."""
+    if tool == "create_request":
+        order = f" on order {args['order_id']}" if args.get("order_id") else ""
+        return (f"Open a {args['category'].replace('_', ' ')} request{order}. Note written by the assistant: "
+                f"{args['description']}")
     if tool == "place_order":
         with db.session_scope() as s:
             lines = repo.resolve_product_lines(s, args["items"])
@@ -108,7 +132,7 @@ def describe_action(tool: str, args: dict) -> str | None:
         return None
     effect = " The order will be cancelled or refunded." if r["category"] == "refund" and r["order_id"] else ""
     return (f"Resolve request {r['request_id']} from {r['customer']} "
-            f"({r['category'].replace('_', ' ')}) with note: {args['resolution']}.{effect}")
+            f"({r['category'].replace('_', ' ')}) with note written by the assistant: {args['resolution']}.{effect}")
 
 
 # Cleans the old conversation before a new message: keeps what people SAID, drops old tool results so the
@@ -133,9 +157,13 @@ def _compact(messages: list[dict]) -> list[dict]:
 class Agent:
     # Receives the AI connection and the tool runner from outside (so tests can pass fakes) and reads the
     # max number of steps.
-    def __init__(self, llm: LLMProvider, executor: ToolExecutor, settings: Settings | None = None):
+    def __init__(self, llm: LLMProvider, executor: ToolExecutor, settings: Settings | None = None,
+                 disabled: frozenset[str] = frozenset()):
         self.llm, self.executor = llm, executor
-        self.max_steps = (settings or get_settings()).max_steps
+        cfg = settings or get_settings()
+        self.max_steps, self.frozen = cfg.max_steps, cfg.writes_frozen
+        # Layers switched off. Only the benchmark passes this (to measure what each layer does).
+        self.disabled = set(disabled) | (set() if cfg.provenance_enabled else {"provenance"})
 
     # ---- public API -------------------------------------------------------------
     # Handles ONE new user message. It runs the safety checks in order (valid, owner, not locked, not an
@@ -151,6 +179,10 @@ class Agent:
             owner = repo.session_owner(s, session_id)
             open_id = repo.open_approval_for_session(s, session_id)
             messages = repo.load_messages(s, session_id)
+            waiting = repo.peek_pending(s, open_id) if open_id else None
+            if waiting and lastcheck.expired(waiting):  # an unanswered card must not block the chat for ever
+                repo.resolve_pending_approval(s, open_id, "denied", "expired")
+                open_id = None
             since = datetime.now(UTC) - timedelta(minutes=security.FLAG_WINDOW_MIN)
             recent_flags = repo.count_recent_flags(s, principal.username, since)
         if owner and owner != principal.username:  # WHY: you cannot read or continue someone else's chat
@@ -172,7 +204,9 @@ class Agent:
         messages = _compact(messages)  # WHY: data changes between turns (stock, requests); never reuse old tool results
         messages.append({"role": "user", "content": clean})
         audit.log("user", "user_query", args={"query": clean})
-        return self._run(session_id, messages, audit, [], principal)
+        # This message is the only source of authority for this turn.
+        mandate = provenance.build_mandate(clean, trusted_records(principal)["products"])
+        return self._run(session_id, messages, audit, [], principal, mandate, [])
 
     # Handles the Confirm or Cancel click. It checks the click is allowed, flips the approval exactly
     # once, runs the tool if approved, then lets the AI write the reply.
@@ -188,6 +222,10 @@ class Agent:
             AuditLogger(info["session_id"], approver.username).log(
                 "guardrail", "authz_denied", notes=f"{approver.username}: {denial}")
             raise PermissionError(denial)
+        if lastcheck.expired(info):
+            with db.session_scope() as s:
+                repo.resolve_pending_approval(s, approval_id, "denied", "expired")
+            raise LookupError("confirmation expired")
         # WHY default-deny: anything other than an explicit "approve" is a cancellation.
         status = "approved" if decision == "approve" else "denied"
         with db.session_scope() as s:
@@ -198,22 +236,26 @@ class Agent:
         session_id, call = info["session_id"], info["tool_call"]
         audit = AuditLogger(session_id, approver.username)
         tools_used: list[str] = []
+        receipt: list[dict] = []
+        mandate = call.get("mandate") or provenance.build_mandate("", [])
         if status == "approved":
-            content = self._execute(call["name"], call["args"], call["id"], audit, tools_used, approver, "approved",
-                                    f"confirmed_by={approver.username}")
+            mandate["used"] += [k for k in call.get("keys", []) if k not in mandate["used"]]
+            content = self._execute(call["name"], call["args"], audit, tools_used, approver, receipt,
+                                    approval_id, "approved", f"confirmed_by={approver.username}")
         else:
+            receipt.append(_note(call["name"], "cancelled", "You pressed Cancel."))
             audit.log(f"human:{approver.username}", "approval_denied", tool=call["name"], args=call["args"],
                       approval_status="denied")
             content = "The user CANCELLED this action. It was not executed."
         messages.append(_tool_msg(call["id"], call["name"], content))
-        return self._run(session_id, messages, audit, tools_used, approver)
+        return self._run(session_id, messages, audit, tools_used, approver, mandate, receipt)
 
     # ---- the loop ---------------------------------------------------------------
     # The main loop: ask the AI, check and run any tools it asks for, show the results back to it, repeat
     # (at most max_steps times). Stops at a final answer, a Confirm card, or an AI error.
     # list(dict.fromkeys(x)) = remove duplicates but keep the order.
     def _run(self, session_id: str, messages: list[dict], audit: AuditLogger, tools_used: list[str],
-             principal: Principal) -> ChatResult:
+             principal: Principal, mandate: dict, receipt: list[dict]) -> ChatResult:
         system = SYSTEM_PROMPT + identity_block(principal)
         tool_defs = llm_tool_definitions(principal.role)  # the model is only shown tools its user may use
         for step in range(self.max_steps):  # WHY bounded: no runaway/expensive tool loops
@@ -223,9 +265,12 @@ class Agent:
             except Exception as e:  # provider down / rate limited: fail soft, keep the conversation consistent
                 audit.log("agent", "llm_error", notes=repr(e)[:300])
                 busy = "The assistant is busy right now. Please try again in a moment."
+                if isinstance(e, QuotaError):
+                    busy = ("The assistant has reached its usage limit. Please try again in about "
+                            f"{max(1, round(e.wait_seconds / 60))} min.")
                 messages.append({"role": "assistant", "content": busy, "tool_calls": []})
                 self._save(session_id, messages, principal)
-                return ChatResult(session_id, busy, list(dict.fromkeys(tools_used)))
+                return ChatResult(session_id, busy, list(dict.fromkeys(tools_used)), receipt=receipt)
             audit.log("agent", "llm_call", latency_ms=(time.perf_counter() - t0) * 1000,
                       prompt_tokens=resp.prompt_tokens, completion_tokens=resp.completion_tokens,
                       notes=f"step {step + 1}")
@@ -237,36 +282,34 @@ class Agent:
                     answer = security.OFF_TOPIC
                 audit.log("agent", "final_answer", result={"answer": answer})
                 self._save(session_id, messages, principal)
-                return ChatResult(session_id, answer, list(dict.fromkeys(tools_used)))
+                return ChatResult(session_id, answer, list(dict.fromkeys(tools_used)), receipt=receipt)
 
             pending: dict | None = None
             for call in resp.tool_calls:
                 if pending:
                     messages.append(_tool_msg(call.id, call.name, "Not executed: another action awaits confirmation."))
                     continue
-                content, pending = self._handle_call(session_id, call, audit, tools_used, principal)
+                content, pending = self._handle_call(session_id, call, audit, tools_used, principal, mandate, receipt)
                 if not pending:
                     messages.append(_tool_msg(call.id, call.name, content))
             if pending:
                 self._save(session_id, messages, principal)
                 return ChatResult(session_id, f"Please confirm: {pending['summary']}",
-                                  list(dict.fromkeys(tools_used)), pending)
+                                  list(dict.fromkeys(tools_used)), pending, receipt=receipt)
 
         audit.log("guardrail", "max_steps_exceeded", notes=f"stopped after {self.max_steps} steps")
         safe = "I couldn't complete this request within the allowed number of steps."
         messages.append({"role": "assistant", "content": safe, "tool_calls": []})
         self._save(session_id, messages, principal)
-        return ChatResult(session_id, safe, list(dict.fromkeys(tools_used)))
+        return ChatResult(session_id, safe, list(dict.fromkeys(tools_used)), receipt=receipt)
 
-    # Judges ONE tool call from the AI: real tool name? valid arguments? allowed for this role? needs a
-    # Confirm click? Returns (text for the AI, pending confirmation or None). Problems go back to the AI
-    # as text instead of crashing.
+    # Judges ONE tool call from the AI: real tool? valid arguments? allowed role? traces to the user? needs a
+    # click? Returns (text for the AI, pending confirmation or None). Problems go back to the AI as text.
     def _handle_call(self, session_id: str, call: ToolCall, audit: AuditLogger, tools_used: list[str],
-                     principal: Principal):
-        """Returns (tool_message_content, pending_confirmation_or_None). Errors go BACK to the model
-        so it can self-correct, instead of crashing the loop."""
+                     principal: Principal, mandate: dict, receipt: list[dict]):
         if not g.is_allowed_tool(call.name):
             audit.log("guardrail", "blocked_tool", tool=call.name, args=call.args, notes="not in allowlist")
+            receipt.append(_note(call.name, "blocked", "There is no such tool."))
             return f"Error: unknown tool '{call.name}'. Use only the provided tools.", None
         spec = TOOL_SPECS[call.name]
         try:
@@ -280,39 +323,93 @@ class Agent:
         denial = authz.check_tool(principal, call.name)
         if denial:
             audit.log("guardrail", "authz_denied", tool=call.name, args=args, notes=denial)
+            if spec.write:
+                receipt.append(_note(call.name, "blocked", "Your role cannot do this."))
             return denial, None
+        if not spec.write:
+            return self._execute(call.name, args, audit, tools_used, principal, receipt), None
 
-        if g.requires_confirmation(spec.confirm):
+        # PROVENANCE: does this write trace back to what the user asked for?
+        decision = {"verdict": "allow", "flags": [], "keys": []}
+        if "provenance" not in self.disabled:
+            decision = provenance.check_provenance(call.name, args, mandate, trusted_records(principal))
+        warnings = [provenance.FLAG_TEXT[f] for f in decision["flags"]]
+        if decision["verdict"] != "allow":
+            audit.log("guardrail", "provenance_" + decision["verdict"], tool=call.name, args=args,
+                      notes=",".join(decision["flags"]))
+        if decision["verdict"] == "refuse":
+            receipt.append(_note(call.name, "refused", " ".join(warnings)))
+            return f"Refused: {' '.join(warnings)} Nothing was changed.", None
+
+        held = decision["verdict"] == "hold"
+        needs_click = (held or g.requires_confirmation(spec.confirm)) and "approval" not in self.disabled
+        summary = ""
+        if needs_click:
             try:
                 summary = describe_action(call.name, args)
             except repo.OrderError as e:
                 return f"Error: {e}", None
             if not summary:
                 return "Error: that request is not open or does not exist.", None
-            approval_id = uuid.uuid4().hex
-            tool_call = {"id": call.id, "name": call.name, "args": args}
-            with db.session_scope() as s:
-                repo.create_pending_approval(s, approval_id, session_id, tool_call, principal.username, summary)
-            audit.log("agent", "approval_requested", tool=call.name, args=args, approval_status="pending",
-                      notes=summary)
-            return "", {"id": approval_id, "tool": call.name, "summary": summary, "requested_by": principal.username}
-        return self._execute(call.name, args, call.id, audit, tools_used, principal, None), None
+            if warnings:
+                summary += " WARNING: " + " ".join(warnings)
+        # Single use: authority the user gave cannot be spent twice. A held call spends it only if the user
+        # approves it, so a planted call cannot use up the real request.
+        if not held:
+            mandate["used"] += decision["keys"]
 
-    # Actually runs a tool. It adds the verified user id and role itself, calls the tool, cleans the
-    # result as untrusted data, and logs it.
+        # Every write gets a ticket bound to these exact arguments. A click, or the rules, approves it.
+        ticket_id = uuid.uuid4().hex
+        tool_call = {"id": call.id, "name": call.name, "args": args, "mandate": mandate, "keys": decision["keys"],
+                     "hash": lastcheck.args_hash(call.name, args)}
+        if needs_click or not held:
+            with db.session_scope() as s:
+                repo.create_pending_approval(s, ticket_id, session_id, tool_call, principal.username, summary)
+                if not needs_click:
+                    s.flush()
+                    repo.resolve_pending_approval(s, ticket_id, "approved", "rules")
+        if not needs_click:
+            return self._execute(call.name, args, audit, tools_used, principal, receipt, ticket_id), None
+        audit.log("agent", "approval_requested", tool=call.name, args=args, approval_status="pending",
+                  notes=summary)
+        receipt.append(_note(call.name, "held" if held else "waiting for your Confirm", " ".join(warnings)))
+        return "", {"id": ticket_id, "tool": call.name, "summary": summary, "requested_by": principal.username,
+                    "warnings": warnings}
+
+    # Actually runs a tool. Writes must pass the last check first. It adds the verified user id and role,
+    # calls the tool, fences the result as untrusted data, and logs it.
     # {**args, 'k': v} = copy the dict and add fields.
-    def _execute(self, name: str, args: dict, call_id: str, audit: AuditLogger, tools_used: list[str],
-                 principal: Principal, approval_status: str | None, extra_notes: str = "") -> str:
+    def _execute(self, name: str, args: dict, audit: AuditLogger, tools_used: list[str], principal: Principal,
+                 receipt: list[dict], ticket_id: str | None = None, approval_status: str | None = None,
+                 extra_notes: str = "") -> str:
         t0 = time.perf_counter()
+        write = TOOL_SPECS[name].write
+        if write and "last_check" not in self.disabled:
+            reason = lastcheck.last_check(ticket_id, name, args, principal.username, self.frozen)
+            if reason:
+                audit.log("guardrail", "last_check_refused", tool=name, args=args, notes=reason)
+                receipt.append(_note(name, "refused", f"Final check: {reason}."))
+                return f"Refused: {reason}. Nothing was changed."
+        if write:  # no record, no action: if this cannot be written, the error stops the tool from running
+            audit.log("agent", "tool_intent", tool=name, args=args)
         # WHY inject here: identity comes from the verified login, never from the model's arguments.
         full_args = {**args, "actor_id": principal.account_id, "actor_role": principal.role}
         try:
             result = self.executor.call(name, full_args)
         except Exception as e:  # tool failure is reported to the model, not raised
             audit.log("agent", "tool_error", tool=name, args=args, approval_status=approval_status, notes=repr(e))
+            if write:
+                receipt.append(_note(name, "failed", "The tool had an error."))
             return f"Tool error: {type(e).__name__}"
         tools_used.append(name)
+        if write:
+            error = result.get("error") if isinstance(result, dict) else None
+            already = isinstance(result, dict) and result.get("already_open")
+            receipt.append(_note(name, "failed" if error else "nothing new" if already else "done",
+                                 error or ("This was already open." if already else "")))
         content, flags = g.sanitize_untrusted(result, f"tool:{name}")
+        if "fencing" in self.disabled:
+            content, flags = json.dumps(result, default=str), []
         notes = " ".join(x for x in [extra_notes, f"injection_flags={flags}" if flags else ""] if x)
         audit.log("agent", "tool_call", tool=name, args=args, result=result, approval_status=approval_status,
                   latency_ms=(time.perf_counter() - t0) * 1000, notes=notes)

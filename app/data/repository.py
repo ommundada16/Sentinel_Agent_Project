@@ -5,15 +5,19 @@ every read is filtered + LIMITed; and PRIVACY is enforced here with column white
 the admin-facing functions below can only ever return request id, category, order id, the issue text,
 status, date and the customer's FIRST NAME. Email, phone, address and payment data are simply never selected.
 """
+import hashlib
+import hmac
+import json
 import math
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.data.models import (
     Account,
     AuditLog,
+    AuditSeal,
     ChatSession,
     DocChunk,
     Notification,
@@ -441,7 +445,7 @@ def create_pending_approval(s: Session, approval_id: str, session_id: str, tool_
 # Converts a pending approval to a plain dict.
 def _pending_dict(p: PendingApproval) -> dict:
     return {"id": p.id, "session_id": p.session_id, "tool_call": p.tool_call_json, "status": p.status,
-            "requested_by": p.requested_by, "summary": p.summary, "created_at": p.created_at.isoformat()}
+            "requested_by": p.requested_by, "summary": p.summary, "decided_by": p.decided_by, "created_at": p.created_at.isoformat()}
 
 
 # Reads a pending approval without changing it.
@@ -479,9 +483,48 @@ def resolve_pending_approval(s: Session, approval_id: str, new_status: str, deci
     return _pending_dict(s.get(PendingApproval, approval_id))
 
 
-# Adds one audit-log row.
-def add_audit(s: Session, **fields) -> None:
-    s.add(AuditLog(**fields))
+# Marks an approved ticket as used, with a guarded UPDATE so it can be used only once.
+def use_ticket(s: Session, ticket_id: str) -> bool:
+    res = s.execute(update(PendingApproval)
+                    .where(PendingApproval.id == ticket_id, PendingApproval.status == "approved")
+                    .values(status="executed"))
+    return res.rowcount == 1
+
+
+# The signature of one audit row: it covers the row's content and the signature before it.
+def _seal(key: str, previous: str, row: AuditLog) -> str:
+    ts = row.ts.astimezone(UTC) if row.ts.tzinfo else row.ts  # SQLite drops the time zone
+    body = [previous, ts.replace(tzinfo=None).isoformat(), row.session_id, row.username, row.actor, row.action,
+            row.tool, row.args_json, row.result_json, row.approval_status, row.notes]
+    return hmac.new(key.encode(), json.dumps(body, sort_keys=True, default=str).encode(), hashlib.sha256).hexdigest()
+
+
+# Adds one audit-log row and chains its signature to the previous one.
+def add_audit(s: Session, key: str, **fields) -> None:
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(text("LOCK TABLE audit_seals IN EXCLUSIVE MODE"))  # one writer at a time, even across servers
+    row = AuditLog(ts=datetime.now(UTC), **fields)
+    s.add(row)
+    s.flush()
+    previous = s.scalar(select(AuditSeal.mac).order_by(AuditSeal.id.desc()).limit(1)) or ""
+    s.add(AuditSeal(audit_id=row.id, mac=_seal(key, previous, row)))
+
+
+# Recomputes the whole chain. Returns a list of problems; empty means no row was edited, removed or slipped in.
+def verify_audit(s: Session, key: str) -> list[str]:
+    problems, previous, sealed = [], "", set()
+    for seal in s.scalars(select(AuditSeal).order_by(AuditSeal.id)):
+        row = s.get(AuditLog, seal.audit_id)
+        if row is None:
+            problems.append(f"audit row {seal.audit_id} was deleted")
+        elif not hmac.compare_digest(seal.mac, _seal(key, previous, row)):
+            problems.append(f"audit row {seal.audit_id} does not match its signature")
+        previous = seal.mac
+        sealed.add(seal.audit_id)
+    if sealed:
+        extra = set(s.scalars(select(AuditLog.id).where(AuditLog.id >= min(sealed)))) - sealed
+        problems += [f"audit row {i} was added without a signature" for i in sorted(extra)]
+    return problems
 
 
 # Lists audit rows, newest first, filtered by session, user or action.

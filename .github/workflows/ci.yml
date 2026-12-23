@@ -30,3 +30,7 @@ jobs:
       - run: pytest -q
       - name: Eval regression gate
         run: python -m evals.run_evals
+      - name: Injection benchmark (attacks, legitimate twins, ablation)
+        run: python -m evals.attacks
+      - name: Random-session oracle (a new seed each run, printed so a failure can be replayed)
+        run: python -m evals.oracle --seed ${{ github.run_number }}

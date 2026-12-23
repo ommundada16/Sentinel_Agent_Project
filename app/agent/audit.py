@@ -1,6 +1,8 @@
 """Structured audit logging (spec 5.5). Every turn and tool call becomes a DB row + a JSON log line."""
 import json
 import logging
+import sys
+import threading
 
 from app.agent.guardrails import redact_for_audit
 from app.config import get_settings
@@ -8,6 +10,12 @@ from app.data import db
 from app.data import repository as repo
 
 logger = logging.getLogger("sentinel.audit")
+_CHAIN_LOCK = threading.Lock()  # SQLite has no table lock, so threads take turns here
+
+
+# The key that signs the audit chain. Without SECRET_KEY the chain only catches accidental edits.
+def audit_key() -> str:
+    return get_settings().secret_key or "dev-audit-key-set-SECRET_KEY"
 
 
 # The diary of the system. Every important step (a question, an AI call, a tool run) is written here as
@@ -34,6 +42,14 @@ class AuditLogger:
             "tokens": prompt_tokens + completion_tokens, "cost_usd": cost, "notes": notes,
         }
         # WHY own transaction: the audit row is committed even if the surrounding work later fails.
-        with db.session_scope() as s:
-            repo.add_audit(s, **fields)
+        with _CHAIN_LOCK, db.session_scope() as s:
+            repo.add_audit(s, audit_key(), **fields)
         logger.info(json.dumps({k: v for k, v in fields.items() if v not in (None, "", 0, 0.0)}, default=str))
+
+
+# Command line check of the audit chain: python -m app.agent.audit
+if __name__ == "__main__":
+    with db.session_scope() as session:
+        found = repo.verify_audit(session, audit_key())
+    print("\n".join(found) or "audit chain OK")
+    sys.exit(1 if found else 0)
