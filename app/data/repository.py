@@ -513,7 +513,7 @@ def add_audit(s: Session, key: str, **fields) -> None:
 # Recomputes the whole chain. Returns a list of problems; empty means no row was edited, removed or slipped in.
 def verify_audit(s: Session, key: str) -> list[str]:
     problems, previous, sealed = [], "", set()
-    if not s.scalar(select(func.count(AuditSeal.id))) and s.scalar(select(func.count(ChatSession.session_id))):
+    if not s.scalar(select(func.count(AuditSeal.id))) and s.scalar(select(func.count(ChatSession.id))):
         problems.append("there are chats but no signed audit rows")
     for seal in s.scalars(select(AuditSeal).order_by(AuditSeal.id)):
         row = s.get(AuditLog, seal.audit_id)

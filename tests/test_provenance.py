@@ -316,3 +316,18 @@ def test_declined_card_is_not_shown_again(seeded):
     card = agent.chat("f2", "strawberries look nice", YASH).pending_approval
     final = agent.resolve_approval(card["id"], "deny", YASH)
     assert final.pending_approval is None and final.receipt[-1]["outcome"] == "refused"
+
+
+# An empty log is fine in a new store, but not in one that already has chats: then someone wiped it.
+def test_wiping_the_whole_audit_log_is_noticed(seeded):
+    from sqlalchemy import delete
+
+    from app.data.models import AuditSeal
+
+    with db.session_scope() as s:
+        assert repo.verify_audit(s, audit_key()) == []
+    Agent(FakeLLM([{"text": "Hello."}]), LocalExecutor()).chat("w1", "what do you sell?", YASH)
+    with db.session_scope() as s:
+        s.execute(delete(AuditSeal))
+        s.execute(delete(AuditLog))
+        assert repo.verify_audit(s, audit_key()) == ["there are chats but no signed audit rows"]
