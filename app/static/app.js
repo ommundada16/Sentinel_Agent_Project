@@ -190,8 +190,8 @@ function handle(bubble, reply) {
     buttons.className = "row spaced";
     const ok = document.createElement("button");
     const no = document.createElement("button");
-    // On a card with warnings the safe choice comes first and confirming says what it means.
-    const warned = reply.pending_approval.warnings.length > 0;
+    // If the action has something the user never mentioned, Cancel comes first and confirming says what it means.
+    const warned = !reply.pending_approval.mild;
     ok.textContent = warned ? "Yes, I asked for this" : "Confirm";
     no.textContent = "Cancel";
     (warned ? ok : no).className = "no";

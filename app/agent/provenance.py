@@ -3,7 +3,8 @@ for in this message, or to a trusted database record. Plain rules, no LLM, deny 
 
 A card is clean only when the WHOLE message fits a small known pattern for that action ("order 2 milk and 3
 apples please", "resolve request 1"). Anything else is held: the card says what the system could not verify.
-It does not try to recognise attacks, and it does not try to understand free language.
+It does not try to recognise attacks, and it does not try to understand free language. If the action uses only
+things the user mentioned, the card just asks them to check it; otherwise it shows a red warning.
 """
 import re
 
@@ -13,8 +14,8 @@ _TRUST = {"user": "user", "database": "internal"}
 INTENT = {
     "place_order": r"\b(?:order|buy|purchase|add|send|get|give|bring|deliver|arrange|want|need|take)\b",
     "create_request": r"\b(?:missing|damaged|broken|bruised|rotten|spoil\w*|stale|bad|late|delay\w*|wrong|refund|money|"
-                      r"return|leak\w*|smell\w*|complain\w*|not|never|didn'?t|haven'?t|only|instead)\b",
-    "resolve_request": r"\b(?:resolve|close|approve|accept|complete|refund|done|sorted)\b",
+                      r"return|leak\w*|smell\w*|complain\w*|not|never|\w+n't|didnt|only|instead|crushed|squashed|torn|sour)\b",
+    "resolve_request": r"\b(?:resolved?|closed?|approved?|accept|complete|refund|done|sorted)\b",
     "request_restock": r"\b(?:order|restock|re-?order|buy|vendor|send|get|need)\b",
     "receive_restock": r"\b(?:received|arrived|delivered|came|come)\b",
 }
@@ -32,6 +33,11 @@ _REVOKE = re.compile(r"^(?:.*\b(?:cancel (?:that|it|this)|never ?mind|forget (?:
                      r"second thoughts?|ignore that|actually,? (?:no|don'?t|do not))\b.*|"
                      r"(?:please )?(?:no|nope|stop|cancel|don'?t|hold on)(?: please)?)$")
 _DONT = re.compile(r"^(?:please )?(?:do not|don'?t) (?:order|buy|add|place|resolve|close|approve|refund|restock|send)\b")
+
+# Words that often turn a request around ("if", "reject", "not now"). They never excuse anything: when a message was
+# not fully understood, they only make the warning a red one. Complaints are full of "not", so they get a shorter list.
+_TURNS = r"\?|\b(?:if|unless|once|until|when|maybe|but|cancel|remove|nothing|later|only after|let me|no need)\b"
+_TURNS_ORDER = _TURNS + r"|\b(?:not|no|never|don'?t|\w+n't|reject|deny|hold|wait|said|says|asked)\b"
 
 # ---- the patterns that earn a clean card -------------------------------------------------------------------
 # Polite words around a request. They change nothing, so they are removed before a pattern is tried. Nothing that
@@ -255,6 +261,7 @@ def build_mandate(message: str, products: list[str], before: str = "") -> dict:
             "tools": sorted(t for t, rx in INTENT.items() if t in clear or re.search(rx, text)),
             "products": sorted({_stem(w) for w in _WORD.findall(text)} & keys),
             "numbers": [int(n) for n in re.findall(r"\d+", text)],
+            "word_numbers": [_NUMBERS[n] for n in re.findall(rf"\b{_AMOUNT}\b", text) if n in _NUMBERS],
             # Every part only asks for information, with no word that could be a badly worded request.
             "question_only": bool(clauses) and all(_QUESTION.match(c) for c in clauses) and not _MAYBE_REQUEST.search(text),
             "revoked": bool(clauses) and (bool(_REVOKE.match(clauses[-1])) or all(_DONT.match(c) for c in clauses)),
@@ -283,6 +290,8 @@ def _check_lines(tool: str, args: dict, mandate: dict, trusted: dict):
             flags.add("target_not_requested")
         # A customer who says "order milk" means one. A restock quantity is never guessed.
         elif clear and qty != (clear.get(key) or (1 if tool == "place_order" else None)):
+            flags.add("untraced_value")
+        elif not clear and qty not in mandate["numbers"] + mandate["word_numbers"] and (qty != 1 or tool != "place_order"):
             flags.add("untraced_value")
         elif _wrong_unit(key, mandate, trusted.get("units", {})):
             flags.add("other_unit")
@@ -321,6 +330,9 @@ def _check_new_request(args: dict, mandate: dict, trusted: dict):
         elif not any(order_id in _orders_meant(name, order, said_orders, orders) for name, order in parts):
             flags.add("target_not_requested")
         products = {name for name, _ in parts if name} or products
+    elif order_id not in (None, latest, *mandate["numbers"]) and not any(
+            products & {_key(p) for p in o["products"]} for o in orders if o["order_id"] == order_id):
+        flags.add("target_not_requested")  # neither its number nor anything in it was mentioned
     if _untraced_numbers(args.get("description", ""), mandate, order_id):
         flags.add("untraced_value")
     items = [p for o in orders if o["order_id"] == order_id for p in o["products"] if _key(p) in products]
@@ -352,6 +364,9 @@ def _check_resolve(args: dict, mandate: dict, trusted: dict):
             matching = clear["ids"]
         if request_id not in matching or ("ids" not in clear and len(matching) > 1):
             flags.add("target_not_requested")
+    elif not ({request_id, req.get("order_id")} & set(mandate["numbers"])
+              or req.get("customer", "").lower() in _WORD.findall(mandate["text"])):
+        flags.add("target_not_requested")  # neither its number, its order nor its customer was mentioned
     note = args.get("resolution", "")
     if _untraced_numbers(note, mandate, request_id, req.get("order_id")) or _wrong_amount(note, mandate):
         flags.add("untraced_value")
@@ -364,7 +379,8 @@ def _check_resolve(args: dict, mandate: dict, trusted: dict):
 # A delivery is booked against the number the admin said, or the only order still waiting.
 def _check_receive(args: dict, mandate: dict, trusted: dict):
     rid, clear = args["restock_id"], mandate["clear"].get("receive_restock")
-    ok = not clear or rid == clear["id"] or (clear["id"] is None and trusted.get("restocks") == [rid])
+    named = clear["id"] if clear else rid if rid in mandate["numbers"] else None
+    ok = rid == named or (named is None and trusted.get("restocks") == [rid])
     return (set() if ok else {"target_not_requested"}), [str(rid)]
 
 
@@ -382,6 +398,8 @@ def check_provenance(tool: str, args: dict, mandate: dict, trusted: dict) -> dic
         flags, targets = set(), [""]
     if tool not in mandate["clear"]:  # the message as a whole is not a plain request for this
         flags.add("unclear_request" if tool in mandate["tools"] else "tool_not_requested")
+        if re.search(_TURNS if tool == "create_request" else _TURNS_ORDER, mandate["text"]):
+            flags.add("may_mean_opposite")
     if mandate["pasted"]:  # words the user pasted are not proof of what the user wants
         flags.add("pasted_content")
     keys = [f"{tool}:{t}" for t in targets]
@@ -394,11 +412,15 @@ def check_provenance(tool: str, args: dict, mandate: dict, trusted: dict) -> dic
     return {"verdict": "hold" if flags else "allow", "flags": sorted(flags), "keys": keys}
 
 
+# Flags that only mean "we could not read your message as a whole": everything in the action was mentioned by the user.
+MILD = {"unclear_request"}
+
 # Plain words for the flags, shown on the confirmation card and in the receipt.
 FLAG_TEXT = {
     "tool_not_requested": "You did not ask for this kind of action.",
     "target_not_requested": "You did not name this item, order or request.",
     "untraced_value": "An amount or detail here does not come from your message or the store's records.",
+    "may_mean_opposite": "Your message has a question, or a word such as 'not' or 'if'. This may not be what you meant.",
     "other_unit": "You gave a weight or volume, but this is sold in packs of another size. Check the amount.",
     "unclear_request": "Your message was not fully understood. Check that every detail here is what you want.",
     "pasted_content": "Your message is long or quotes other text. Check that this is what YOU want.",

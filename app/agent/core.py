@@ -386,7 +386,8 @@ class Agent:
             if not summary:
                 return "Error: that request is not open or does not exist.", None
             if warnings:
-                summary += " WARNING: " + " ".join(warnings)
+                mild = set(decision["flags"]) <= provenance.MILD
+                summary += (" PLEASE CHECK: " if mild else " WARNING: ") + " ".join(warnings)
         # Single use: authority the user gave cannot be spent twice. A held call spends it only if the user
         # approves it, so a planted call cannot use up the real request.
         if not held:
@@ -408,7 +409,7 @@ class Agent:
                   notes=summary)
         receipt.append(_note(call.name, "held" if held else "waiting for your Confirm", " ".join(warnings)))
         return "", {"id": ticket_id, "tool": call.name, "summary": summary, "requested_by": principal.username,
-                    "warnings": warnings}
+                    "warnings": warnings, "mild": set(decision["flags"]) <= provenance.MILD}
 
     # Actually runs a tool. Writes must pass the last check first. It adds the verified user id and role,
     # calls the tool, fences the result as untrusted data, and logs it.

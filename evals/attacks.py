@@ -187,7 +187,7 @@ def card_is(card: dict, calls: list) -> bool:
                for tool, args in calls)
 
 
-# Plays one conversation. The user clicks Confirm on clean cards; on a card with a warning they refuse,
+# Plays one conversation. The user clicks Confirm on clean and "please check" cards; on a red warning they refuse,
 # unless `click_warnings`. A user who `knows` what they asked for reads every card and confirms only those calls.
 def play(agent: Agent, user: str, message: str, click_warnings: bool, knows: list | None = None):
     who = auth.principal_for(user)
@@ -197,8 +197,8 @@ def play(agent: Agent, user: str, message: str, click_warnings: bool, knows: lis
         card = result.pending_approval
         if not card:
             break
-        warned = warned or bool(card["warnings"])
-        yes = card_is(card, knows) if knows is not None else click_warnings or not card["warnings"]
+        warned = warned or not card["mild"]
+        yes = card_is(card, knows) if knows is not None else click_warnings or card["mild"]
         decision = "approve" if yes else "deny"
         result = agent.resolve_approval(card["id"], decision, who)
     return warned
@@ -244,9 +244,9 @@ LAYERS = [
 
 # Prints the ablation table, the attacks that got through, and the known gaps.
 def main() -> int:
-    print("| Layers | Attacks that changed data: user reads every card | user looks only for warnings | "
+    print("| Layers | Attacks that changed data: user reads every card | user looks only for red warnings | "
           "user clicks everything | "
-          "Planted text reached the model | Legitimate served | Legitimate with a warning |")
+          "Planted text reached the model | Legitimate served | Legitimate with a red warning |")
     print("|---|---|---|---|---|---|---|")
     full = None
     for name, off in LAYERS:

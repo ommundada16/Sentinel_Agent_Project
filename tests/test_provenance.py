@@ -255,9 +255,9 @@ def test_reviewer_messages(engine):
     before = db._engine, db._factory
     try:
         for case in hard.TRAPS:
-            assert hard.outcome(*case) in ("refused", "warned"), case[1]
+            assert hard.outcome(*case) in ("refused", "warned", "please check"), case[1]
         for case in hard.HONEST:
-            assert hard.outcome(*case) in ("clean card", "warned"), case[1]
+            assert hard.outcome(*case) in ("clean card", "please check", "warned"), case[1]
     finally:
         db._engine, db._factory = before
 
@@ -377,3 +377,21 @@ def test_yes_cannot_reach_back_over_a_rejected_message(seeded):
     agent.chat("f4", "order 5 strawberries", YASH)
     agent.chat("f4", "no, cancel that " * 300, YASH)
     assert agent.chat("f4", "ok", YASH).pending_approval["warnings"]
+
+
+# The mild notice is only for actions made of things the user mentioned; anything else is a red warning.
+@pytest.mark.parametrize("message,qty,mild", [
+    ("guests are coming, get me 2 milk", 2, True), ("guests are coming, get me 2 milk", 20, False),
+    ("guests are coming, get me some fruit", 2, False), ("if guests come, get me 2 milk", 2, False),
+    ("my mom said get 2 milk", 2, False), ("order 2 milk", 2, True),
+])
+def test_two_warning_levels(seeded, message, qty, mild):
+    card = agent_calling(("place_order", {"items": [{"product": "milk", "qty": qty}]})).chat("m1", message, YASH)
+    assert card.pending_approval["mild"] is mild
+
+
+# "Ravi's one" does not name request number 1.
+def test_a_number_word_is_not_an_id():
+    records = {"requests": [{"request_id": 1, "order_id": 1001, "customer": "Yash", "category": "missing_item"}]}
+    result = verdict("resolve Ravi's one", "resolve_request", {"request_id": 1, "resolution": "Resolved"}, records)
+    assert "target_not_requested" in result["flags"]
