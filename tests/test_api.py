@@ -167,3 +167,43 @@ def test_restock_panel_receive_button_adds_stock_once(seeded):
     assert c.post(f"/admin/restock/{rid}/receive", headers=admin).json()["status"] == "received"
     assert c.post(f"/admin/restock/{rid}/receive", headers=admin).status_code == 404
     assert c.get("/products?query=milk").json()["products"][0]["stock"] == 110
+
+
+# Buttons follow the same rules as the chat: the emergency stop applies, and no audit record means no change.
+def test_buttons_obey_the_freeze_and_the_audit_log(seeded, monkeypatch):
+    from app.agent.audit import AuditLogger
+    from app.config import get_settings
+
+    c = client_with([])
+    me = login(c, "yash")
+    body = {"items": [{"product_id": 1, "qty": 1}]}
+    monkeypatch.setattr(get_settings(), "writes_frozen", True)
+    assert c.post("/orders", json=body, headers=me).status_code == 503
+    monkeypatch.setattr(get_settings(), "writes_frozen", False)
+
+    # The audit store is down.
+    def broken(*args, **kwargs):
+        raise RuntimeError("audit store down")
+
+    monkeypatch.setattr(AuditLogger, "log", broken)
+    quiet = TestClient(app, raise_server_exceptions=False)
+    assert quiet.post("/orders", json=body, headers=me).status_code == 500
+    with db.session_scope() as s:
+        assert len(repo.list_orders(s, 2, 20)) == 2
+
+
+# The admin's audit view shows that a customer did something, not their messages, orders or totals.
+def test_admin_audit_view_hides_customer_content(seeded):
+    c = client_with([{"text": "ok"}])
+    c.post("/chat", json={"message": "my phone is 555-0111, where is my order"}, headers=login(c, "yash"))
+    rows = [r for r in c.get("/audit", headers=login(c, "admin")).json() if r["username"] == "yash"]
+    assert rows and "555-0111" not in str(rows)
+
+
+# Ids too big for the database are rejected instead of crashing.
+def test_huge_ids_are_rejected(seeded):
+    c = client_with([])
+    assert c.post(f"/admin/requests/{10**30}/resolve", json={"resolution": "done"},
+                  headers=login(c, "admin")).status_code == 422
+    assert c.post("/requests", json={"category": "other", "description": "hello there", "order_id": 10**30},
+                  headers=login(c, "yash")).status_code == 422

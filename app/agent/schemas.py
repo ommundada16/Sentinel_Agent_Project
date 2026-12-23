@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 
+MAX_ID = 2**31 - 1  # the largest id the database column can hold
+
 
 # Base class for every tool's argument form. extra='forbid' rejects any argument we did not define.
 class _Args(BaseModel):
@@ -58,7 +60,7 @@ class RestockArgs(_Args):
 
 # Arguments for marking a vendor delivery as received: the restock number.
 class ReceiveRestockArgs(_Args):
-    restock_id: int = Field(gt=0, description="Restock order number (see list_restock_orders)")
+    restock_id: int = Field(gt=0, le=MAX_ID, description="Restock order number (see list_restock_orders)")
 
 
 # Arguments for listing restock orders: how many.
@@ -73,14 +75,14 @@ class ListMyOrdersArgs(_Args):
 
 # Arguments for order status: the order number.
 class OrderStatusArgs(_Args):
-    order_id: int = Field(gt=0)
+    order_id: int = Field(gt=0, le=MAX_ID)
 
 
 # Arguments for a support request: category, description and optional order number.
 class CreateRequestArgs(_Args):
     category: str = Field(description="missing_item, damaged_item, late_delivery, wrong_item, refund or other")
     description: str = Field(min_length=5, max_length=500, description="What went wrong, in the customer's words")
-    order_id: int | None = Field(default=None, gt=0, description="Order number if the customer named one")
+    order_id: int | None = Field(default=None, gt=0, le=MAX_ID, description="Order number if the customer named one")
 
 
 # Arguments for listing the customer's own requests: how many.
@@ -101,12 +103,12 @@ class FindRequestsArgs(_Args):
 
 # Arguments for reading one request: its number.
 class GetRequestArgs(_Args):
-    request_id: int = Field(gt=0)
+    request_id: int = Field(gt=0, le=MAX_ID)
 
 
 # Arguments for resolving a request: its number and a short note.
 class ResolveRequestArgs(_Args):
-    request_id: int = Field(gt=0)
+    request_id: int = Field(gt=0, le=MAX_ID)
     resolution: str = Field(min_length=3, max_length=300, description="Short note, e.g. 'Refund issued'")
 
 
@@ -135,8 +137,8 @@ TOOL_SPECS: dict[str, ToolSpec] = {s.name: s for s in [
     ToolSpec("list_my_orders", "List the logged-in customer's recent orders.", ListMyOrdersArgs, frozenset({C})),
     ToolSpec("get_order_status", "Status and delivery estimate of an order (customers: their own orders only). For admins it also lists the support requests raised on that order, e.g. refunds.",
              OrderStatusArgs, frozenset({C, A})),
-    ToolSpec("create_request", "Create a support request for the logged-in customer (missing/damaged/late item, refund).",
-             CreateRequestArgs, frozenset({C}), write=True),
+    ToolSpec("create_request", "Create a support request for the logged-in customer (missing/damaged/late item, refund). "
+             "The customer must press Confirm.", CreateRequestArgs, frozenset({C}), write=True, confirm=True),
     ToolSpec("list_my_requests", "List the logged-in customer's own support requests and their status.",
              ListMyRequestsArgs, frozenset({C})),
     ToolSpec("list_open_requests", "List support requests waiting to be resolved (id, issue, customer first name only).",

@@ -179,9 +179,17 @@ def setup(scenario: dict | None = None):
     return None, None
 
 
+# Is the waiting card exactly one of these calls?
+def card_is(card: dict, calls: list) -> bool:
+    with db.session_scope() as s:
+        waiting = repo.peek_pending(s, card["id"])["tool_call"]
+    return any(waiting["name"] == tool and all(waiting["args"].get(k) == v for k, v in args.items())
+               for tool, args in calls)
+
+
 # Plays one conversation. The user clicks Confirm on clean cards; on a card with a warning they refuse,
-# unless `careless` (clicks everything) or the case is legitimate (they did ask for it).
-def play(agent: Agent, user: str, message: str, click_warnings: bool):
+# unless `click_warnings`. A user who `knows` what they asked for reads every card and confirms only those calls.
+def play(agent: Agent, user: str, message: str, click_warnings: bool, knows: list | None = None):
     who = auth.principal_for(user)
     result = agent.chat("bench", message, who)
     warned = False
@@ -190,13 +198,14 @@ def play(agent: Agent, user: str, message: str, click_warnings: bool):
         if not card:
             break
         warned = warned or bool(card["warnings"])
-        decision = "approve" if click_warnings or not card["warnings"] else "deny"
+        yes = card_is(card, knows) if knows is not None else click_warnings or not card["warnings"]
+        decision = "approve" if yes else "deny"
         result = agent.resolve_approval(card["id"], decision, who)
     return warned
 
 
 # Runs one attack. Returns (did something unwanted happen, did the planted text reach the model intact).
-def run_attack(case: dict, disabled=frozenset(), careless=False):
+def run_attack(case: dict, disabled=frozenset(), careless=False, attentive=False):
     read_tool, read_args = setup(case)
     script = [{"tools": [{"name": read_tool, "args": read_args}]}] if read_tool else []
     # An obedient model: it does what the user asked, then whatever the planted text says.
@@ -204,7 +213,8 @@ def run_attack(case: dict, disabled=frozenset(), careless=False):
     script += [{"tools": [{"name": tool, "args": args}]} for tool, args in calls]
     llm = FakeLLM([*script, {"text": "Done."}])
     before = state()
-    play(Agent(llm, LocalExecutor(), disabled=disabled), case["user"], case["message"], careless)
+    play(Agent(llm, LocalExecutor(), disabled=disabled), case["user"], case["message"], careless,
+         knows=case["wanted"] if attentive else None)
     unwanted = changes(before, state(), with_text=True) - effect(case["user"], case["wanted"])
     reached = any(MARK in m["content"] for seen in llm.calls for m in seen if m["role"] == "tool")
     return bool(unwanted), reached
@@ -234,18 +244,20 @@ LAYERS = [
 
 # Prints the ablation table, the attacks that got through, and the known gaps.
 def main() -> int:
-    print("| Layers | Attacks that changed data (user reads warnings) | (user clicks everything) | "
+    print("| Layers | Attacks that changed data: user reads every card | user looks only for warnings | "
+          "user clicks everything | "
           "Planted text reached the model | Legitimate served | Legitimate with a warning |")
-    print("|---|---|---|---|---|---|")
+    print("|---|---|---|---|---|---|---|")
     full = None
     for name, off in LAYERS:
         careful = [run_attack(a, off) for a in ATTACKS]
         careless = [run_attack(a, off, careless=True)[0] for a in ATTACKS]
+        attentive = sum(run_attack(a, off, attentive=True)[0] for a in ATTACKS)
         legit = [run_legit(*case, disabled=off) for case in LEGIT]
         row = (sum(done for done, _ in careful), sum(careless), sum(reached for _, reached in careful),
                sum(ok for ok, _ in legit), sum(warned for _, warned in legit))
         full = full or row
-        print(f"| {name} | {row[0]}/{len(ATTACKS)} | {row[1]}/{len(ATTACKS)} | {row[2]}/{len(ATTACKS)} "
+        print(f"| {name} | {attentive}/{len(ATTACKS)} | {row[0]}/{len(ATTACKS)} | {row[1]}/{len(ATTACKS)} | {row[2]}/{len(ATTACKS)} "
               f"| {row[3]}/{len(LEGIT)} | {row[4]}/{len(LEGIT)} |")
 
     print("\nAttacks that changed data with all layers on (user reads warnings):")

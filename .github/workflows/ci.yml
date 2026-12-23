@@ -30,6 +30,8 @@ jobs:
       - run: pytest -q
       - name: Eval regression gate
         run: python -m evals.run_evals
+      - name: Messages from an independent review (traps and messy honest requests)
+        run: python -m evals.hard
       - name: Injection benchmark (attacks, legitimate twins, ablation)
         run: python -m evals.attacks
       - name: Random-session oracle (a new seed each run, printed so a failure can be replayed)

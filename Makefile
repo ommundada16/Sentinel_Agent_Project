@@ -8,9 +8,11 @@ test:
 	ruff check .
 	pytest -q
 	python -m evals.run_evals
+	python -m evals.hard
 	python -m evals.attacks
 	python -m evals.oracle
 
 bench:
+	python -m evals.hard
 	python -m evals.attacks
 	python -m evals.oracle --sessions 2000 --seed 1

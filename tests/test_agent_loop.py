@@ -72,13 +72,14 @@ def test_customer_tool_calls_for_admin_tools_are_denied_in_code(seeded):
 
 
 # Opening a support request is low-risk, so it needs no Confirm click.
-def test_customer_creates_request_without_confirmation(seeded):
+def test_customer_request_needs_one_click(seeded):
     agent, _ = make([
         {"tools": [{"name": "create_request", "args": {"category": "missing_item", "description": "No milk in 1002", "order_id": 1002}}]},
         {"text": "Logged."},
     ])
     r = agent.chat("c5", "milk missing from 1002", YASH)
-    assert r.pending_approval is None
+    assert r.pending_approval["warnings"] == []
+    agent.resolve_approval(r.pending_approval["id"], "approve", YASH)
     with db.session_scope() as s:
         rows, _ = repo.find_requests(s, "Yash")
     assert any("No milk" in x["issue"] for x in rows)
@@ -327,3 +328,10 @@ def test_the_model_is_told_what_each_order_contains_so_it_never_has_to_ask(seede
     assert "1002 (out for delivery): Bananas, Tomatoes, Potatoes" in block and "1001 (delivered)" in block
     assert "Strawberries" not in identity_block(ANITA) and "Apples" in identity_block(ANITA)  # own orders only
     assert system is None
+
+
+# Off-topic messages and answers with code get the fixed reply (this path once crashed).
+def test_off_topic_gets_the_fixed_reply(seeded):
+    agent, llm = make([{"text": "```python\nprint(1)\n```"}])
+    assert "only help with FreshCart" in agent.chat("ot1", "write a poem about spring", YASH).answer and not llm.calls
+    assert "only help with FreshCart" in agent.chat("ot2", "Do you have milk?", YASH).answer

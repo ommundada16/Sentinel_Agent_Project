@@ -6,9 +6,10 @@ import uuid
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Path as UrlPath
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -16,7 +17,9 @@ from pydantic import BaseModel, Field
 from app import auth
 from app.agent.audit import AuditLogger
 from app.agent.core import Agent, ChatResult, build_agent
+from app.agent.schemas import MAX_ID
 from app.auth import Principal, current_user, require_roles
+from app.config import get_settings
 from app.data import db
 from app.data import repository as repo
 
@@ -41,7 +44,7 @@ class ConfirmRequest(BaseModel):
 
 # One cart line: product id and quantity (1 to 20).
 class CartLine(BaseModel):
-    product_id: int = Field(gt=0)
+    product_id: int = Field(gt=0, le=MAX_ID)
     qty: int = Field(ge=1, le=20)
 
 
@@ -54,7 +57,7 @@ class OrderRequest(BaseModel):
 class NewRequest(BaseModel):
     category: str = Field(max_length=30)
     description: str = Field(min_length=5, max_length=500)
-    order_id: int | None = Field(default=None, gt=0)
+    order_id: int | None = Field(default=None, gt=0, le=MAX_ID)
 
 
 # The resolve form shape: the admin's note.
@@ -99,6 +102,19 @@ def _resp(r: ChatResult) -> ChatResponse:
                         receipt=r.receipt)
 
 
+RowId = Annotated[int, UrlPath(gt=0, le=MAX_ID)]
+Limit = Annotated[int, Query(ge=1, le=500)]
+
+
+# Every button that changes something starts here: the emergency stop applies, and no record means no action.
+def _start_write(user: Principal, action: str, args: dict) -> AuditLogger:
+    if get_settings().writes_frozen:
+        raise HTTPException(503, "All changes are frozen right now.")
+    log = AuditLogger("", user.username)
+    log.log(user.username, action + "_intent", args=args)
+    return log
+
+
 # The small 'who am I' dict sent to the browser.
 def _me(p: Principal) -> dict:
     return {"username": p.username, "display_name": p.display_name, "role": p.role}
@@ -139,7 +155,7 @@ def me(user: Principal = Depends(current_user)):
 # ---- storefront (public catalogue; orders and requests are the customer's own) --------------------
 # GET /products: the public product list, with optional search and category.
 @app.get("/products")
-def products(query: str = "", category: str = "", limit: int = 50):
+def products(query: str = "", category: str = "", limit: Limit = 50):
     with db.session_scope() as s:
         items, more = repo.search_products(s, query, category, limit=min(limit, 50))
     return {"products": items, "more_available": more}
@@ -148,12 +164,13 @@ def products(query: str = "", category: str = "", limit: int = 50):
 # POST /orders: customer buys the cart directly (the non-chat way). Same safe stock logic.
 @app.post("/orders")
 def place_order(req: OrderRequest, user: Principal = Depends(customer_only)):
+    log = _start_write(user, "order_placed", req.model_dump())
     with db.session_scope() as s:
         try:
             order = repo.place_order(s, user.account_id, [i.model_dump() for i in req.items])
         except repo.OrderError as e:
             raise HTTPException(400, str(e)) from None
-    AuditLogger("", user.username).log(user.username, "order_placed", result=order)
+    log.log(user.username, "order_placed", result=order)
     return order
 
 
@@ -174,19 +191,20 @@ def my_requests(user: Principal = Depends(customer_only)):
 # POST /requests: the customer opens a support request.
 @app.post("/requests")
 def new_request(req: NewRequest, user: Principal = Depends(customer_only)):
+    log = _start_write(user, "request_created", req.model_dump())
     with db.session_scope() as s:
         try:
             out = repo.create_request(s, user.account_id, req.category, req.description, req.order_id)
         except repo.OrderError as e:
             raise HTTPException(400, str(e)) from None
-    AuditLogger("", user.username).log(user.username, "request_created", result=out)
+    log.log(user.username, "request_created", result=out)
     return out
 
 
 # ---- admin: what needs resolving (minimal fields only; see repository.py) --------------------------
 # GET /admin/requests: the admin's list of requests (minimal fields only).
 @app.get("/admin/requests")
-def admin_requests(status: Literal["open", "all"] = "open", name: str = "", offset: int = 0,
+def admin_requests(status: Literal["open", "all"] = "open", name: str = "", offset: Annotated[int, Query(ge=0, le=MAX_ID)] = 0,
                    user: Principal = Depends(admin_only)):
     with db.session_scope() as s:
         if name:
@@ -199,13 +217,14 @@ def admin_requests(status: Literal["open", "all"] = "open", name: str = "", offs
 
 # POST /admin/requests/{id}/resolve: the admin resolves a request (refunds also update the order).
 @app.post("/admin/requests/{request_id}/resolve")
-def admin_resolve(request_id: int, body: ResolveBody, user: Principal = Depends(admin_only)):
+def admin_resolve(request_id: RowId, body: ResolveBody, user: Principal = Depends(admin_only)):
+    log = _start_write(user, "request_resolved", {"request_id": request_id})
     with db.session_scope() as s:
         done = repo.resolve_request(s, request_id, body.resolution, user.username)
     if not done:
         raise HTTPException(404, "Request not found or already resolved.")
-    AuditLogger("", user.username).log(user.username, "request_resolved", args={"request_id": request_id},
-                                       result=done, approval_status="approved")
+    log.log(user.username, "request_resolved", args={"request_id": request_id},
+            result=done, approval_status="approved")
     return done
 
 
@@ -225,19 +244,20 @@ def admin_restock(user: Principal = Depends(admin_only)):
 
 # POST /admin/restock/{id}/receive: the admin marks a delivery as received (stock goes up, once only).
 @app.post("/admin/restock/{restock_id}/receive")
-def admin_receive_restock(restock_id: int, user: Principal = Depends(admin_only)):
+def admin_receive_restock(restock_id: RowId, user: Principal = Depends(admin_only)):
+    log = _start_write(user, "restock_received", {"restock_id": restock_id})
     with db.session_scope() as s:
         done = repo.receive_restock(s, restock_id, user.username)
     if not done:
         raise HTTPException(404, "Restock order not found or already received.")
-    AuditLogger("", user.username).log(user.username, "restock_received", args={"restock_id": restock_id},
-                                       result=done, approval_status="approved")
+    log.log(user.username, "restock_received", args={"restock_id": restock_id},
+            result=done, approval_status="approved")
     return done
 
 
 # GET /admin/alerts: messages that were blocked as attacks (who sent what).
 @app.get("/admin/alerts")
-def admin_alerts(limit: int = 50, user: Principal = Depends(admin_only)):
+def admin_alerts(limit: Limit = 50, user: Principal = Depends(admin_only)):
     """Flagged (malicious) chat messages. Shows who, what category and the message itself."""
     with db.session_scope() as s:
         rows = repo.list_audit(s, limit=limit, action="malicious_blocked")
@@ -297,8 +317,14 @@ def confirm(approval_id: str, req: ConfirmRequest, agent: Agent = Depends(get_ag
 # ---- audit ----------------------------------------------------------------------------------
 # GET /audit: the diary. Customers see only their own rows, admins see all.
 @app.get("/audit")
-def audit(session_id: str | None = None, limit: int = 100, user: Principal = Depends(current_user)):
+def audit(session_id: str | None = None, limit: Limit = 100, user: Principal = Depends(current_user)):
     # WHY scoped: customers see only their own activity; admins see everyone's.
     scope = None if user.role == "admin" else user.username
     with db.session_scope() as s:
-        return repo.list_audit(s, session_id, limit, scope)
+        rows = repo.list_audit(s, session_id, limit, scope)
+    for row in rows:  # an admin sees WHAT happened, not a customer's messages, orders or totals
+        if row["username"] != user.username:
+            row["args_json"] = row["result_json"] = None
+            if row["action"] == "approval_requested":
+                row["notes"] = ""
+    return rows

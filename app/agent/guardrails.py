@@ -110,8 +110,7 @@ def sanitize_untrusted(result: dict, source: str) -> tuple[str, list[str]]:
 # 5. Confirmation gate -----------------------------------------------------------
 # True when a tool needs a human Confirm click before it runs. Anything marked so never skips it.
 def requires_confirmation(confirm_flag: bool) -> bool:
-    # WHY fail closed: a tool marked `confirm` never runs until the admin clicks Confirm.
-    # Customer-created requests are low-risk, reversible and own-scope, so they do not need a click.
+    # WHY fail closed: a tool marked `confirm` never runs until the user clicks Confirm.
     return bool(confirm_flag)
 
 

@@ -69,7 +69,8 @@ class FakeLLM:
 class GroqProvider:
     """Groq's OpenAI-compatible chat API with tool calling (fast hosted open models)."""
 
-    URL = "https://api.groq.com/openai/v1/chat/completions"
+    URL, TIMEOUT = "https://api.groq.com/openai/v1/chat/completions", 60
+    OPTIONS = {"max_tokens": 1024}
 
     # Remembers the API key and the model name.
     def __init__(self, api_key: str, model: str):
@@ -102,9 +103,9 @@ class GroqProvider:
         fn_tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
                                                       "parameters": t["input_schema"]}} for t in tools]
         body = {"model": self.model, "messages": self._convert(system, messages),
-                "tools": fn_tools, "tool_choice": "auto", "max_tokens": 1024}
+                "tools": fn_tools, "tool_choice": "auto", **self.OPTIONS}
         for attempt in range(3):  # WHY retry: the free tier rate-limits (429); a short wait usually clears it
-            r = httpx.post(self.URL, timeout=60, headers={"Authorization": f"Bearer {self.api_key}"}, json=body)
+            r = httpx.post(self.URL, timeout=self.TIMEOUT, headers={"Authorization": f"Bearer {self.api_key}"}, json=body)
             if r.status_code == 400 and "tool_use_failed" in r.text and attempt < 2:
                 # The model wrote a malformed tool call (wrong argument names). Tell it once and let it retry.
                 try:

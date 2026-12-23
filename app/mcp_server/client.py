@@ -91,7 +91,15 @@ class MCPExecutor:
     # run_coroutine_threadsafe = run async code from a normal thread.
     def call(self, name: str, args: dict) -> dict:
         self._ensure()
-        return asyncio.run_coroutine_threadsafe(self._call(name, args), self._loop).result(timeout=60)
+        try:
+            return asyncio.run_coroutine_threadsafe(self._call(name, args), self._loop).result(timeout=60)
+        except RuntimeError:  # the tool itself reported an error: the connection is fine
+            raise
+        except Exception:  # the server died or hung: the next call starts a new one. No retry, it may be a write.
+            with self._lock:
+                self._session = None
+                self._loop.call_soon_threadsafe(self._stop.set)
+            raise
 
     # Returns the names of the tools the MCP server offers (used by tests).
     def list_tools(self) -> list[str]:

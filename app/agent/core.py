@@ -198,14 +198,22 @@ class Agent:
             return ChatResult(session_id, security.REJECTION, flagged=category)
         if security.off_topic(clean):  # harmless but out of scope: fixed reply, no LLM call, not stored
             audit.log("user", "off_topic_blocked", args={"query": clean})
-            return ChatResult(session_id, security.OFF_TOPIC)
+            return ChatResult(session_id, g.OFF_TOPIC)
         if open_id:  # WHY: a dangling tool call would corrupt the conversation; wait for the decision
             return ChatResult(session_id, "Please confirm or cancel the pending action first.")
+        # "1002" or "yes" only means something with the user's own message before it. The assistant's question is
+        # never used as authority. If that message already led to a change, it cannot be used again.
+        said = clean
+        last = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=None)
+        if last is not None and provenance.is_follow_up(clean) and not any(
+                c["name"] in TOOL_SPECS and TOOL_SPECS[c["name"]].write
+                for m in messages[last:] for c in m.get("tool_calls") or []):
+            said = f"{messages[last]['content']}. {clean}"
         messages = _compact(messages)  # WHY: data changes between turns (stock, requests); never reuse old tool results
         messages.append({"role": "user", "content": clean})
         audit.log("user", "user_query", args={"query": clean})
         # This message is the only source of authority for this turn.
-        mandate = provenance.build_mandate(clean, trusted_records(principal)["products"])
+        mandate = provenance.build_mandate(said, trusted_records(principal)["products"])
         return self._run(session_id, messages, audit, [], principal, mandate, [])
 
     # Handles the Confirm or Cancel click. It checks the click is allowed, flips the approval exactly
@@ -243,6 +251,7 @@ class Agent:
             content = self._execute(call["name"], call["args"], audit, tools_used, approver, receipt,
                                     approval_id, "approved", f"confirmed_by={approver.username}")
         else:
+            mandate["denied"].append(call.get("hash"))
             receipt.append(_note(call["name"], "cancelled", "You pressed Cancel."))
             audit.log(f"human:{approver.username}", "approval_denied", tool=call["name"], args=call["args"],
                       approval_status="denied")
@@ -279,7 +288,7 @@ class Agent:
             if not resp.tool_calls:
                 answer = g.validate_output(resp.text)
                 if g.looks_like_code(resp.text):  # model slipped and wrote code: replace it
-                    answer = security.OFF_TOPIC
+                    answer = g.OFF_TOPIC
                 audit.log("agent", "final_answer", result={"answer": answer})
                 self._save(session_id, messages, principal)
                 return ChatResult(session_id, answer, list(dict.fromkeys(tools_used)), receipt=receipt)
@@ -333,6 +342,9 @@ class Agent:
         decision = {"verdict": "allow", "flags": [], "keys": []}
         if "provenance" not in self.disabled:
             decision = provenance.check_provenance(call.name, args, mandate, trusted_records(principal))
+        # A "no" is final for this message, and after three of them the assistant may not keep asking.
+        if lastcheck.args_hash(call.name, args) in mandate["denied"] or len(mandate["denied"]) >= 3:
+            decision = {"verdict": "refuse", "flags": ["already_declined"], "keys": []}
         warnings = [provenance.FLAG_TEXT[f] for f in decision["flags"]]
         if decision["verdict"] != "allow":
             audit.log("guardrail", "provenance_" + decision["verdict"], tool=call.name, args=args,

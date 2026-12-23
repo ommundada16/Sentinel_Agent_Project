@@ -8,52 +8,80 @@ import re
 _TRUST = {"user": "user", "database": "internal"}
 
 # "order" as an action ("order 2 milk"), not a thing ("my order", "order 1002", "the order status").
-_ORDER = (r"(?<!my )(?<!the )(?<!this )(?<!that )(?<!last )(?<!your )(?<!previous )\border\b"
-          r"(?! (?:\d{4}|number|status|id)\b)")
-_WANT = r"\bi(?:'d| would)? (?:want|need|like)\b(?! to (?:know|see|check|ask|return|complain|report))"
-
-# Words that show the user wants this kind of write.
-INTENT = {
-    "place_order": rf"{_ORDER}|\b(buy|purchase|add|send me|get me|give me)\b|{_WANT}",
-    "create_request": r"\b(missing|damaged|broken|bruised|rotten|spoil\w*|stale|late|wrong|refund|money back|return|"
-                      r"complain\w*|not (?:delivered|received|arrived)|never (?:arrived|came)|"
-                      r"(?:didn'?t|did not) (?:get|receive|arrive|come)|raise a request)\b",
-    "resolve_request": r"\b(resolve|close|approve|accept|complete|refund|mark\b.*\b(?:resolved|done))\b",
-    "request_restock": rf"{_ORDER}|\b(restock|re-?order|buy|vendor|send)\b|\b(we|i) need\b(?! to (?:know|see|check))",
-    "receive_restock": r"\b(received|arrived|delivered|came in|has come)\b",
+# Words for each kind of problem. A support request must be of a kind the user described.
+CATEGORY_WORDS = {
+    "missing_item": r"missing|not (?:there|delivered|received|arrived)|never (?:arrived|came)|only|"
+                    r"(?:didn'?t|did not|haven'?t|have not) (?:get|got|receive|received)",
+    "damaged_item": r"damaged|broken|bruised|rotten|spoil\w*|stale|bad|crushed|leak\w*|smell\w*|fungus|mou?ld\w*|expired",
+    "late_delivery": r"late|delay\w*|not (?:delivered|arrived)|never (?:arrived|came)|(?:didn'?t|did not) (?:arrive|come)",
+    "wrong_item": r"wrong|different|instead",
+    "refund": r"refund|money|return|cash ?back",
 }
-_QUESTION = re.compile(r"^\W*(?:(?:hi|hello|hey|and|so|ok)\W+)*(did|has|have|had|is|are|was|were|what|when|where|"
-                       r"why|how|which|who|do|does|am)\b")
-_REVOKE = re.compile(r"\b(cancel (?:that|it|this)|never ?mind|forget it|scratch that|actually,? (?:no|don'?t|do not|cancel)|"
-                     r"(?:do not|don'?t) (?:order|buy|add|place|resolve|close|approve|refund|restock|send|mark|create|"
-                     r"raise|do (?:it|that)))\b")
-_CONDITION = re.compile(r"\b(if|unless|only when|only after|as long as|provided that)\b")
-_NOT_BUYING = re.compile(r"\b(?:did not|didn'?t|never|don'?t want|do not want)\b[\w ]{0,12}\b(?:order|buy|bananas|milk)")
+_PROBLEM = re.compile(rf"\b(?:{'|'.join(v for k, v in CATEGORY_WORDS.items() if k != 'refund')})\b")
+# "nothing was missing", "I don't want a refund": the problem word is there but the user says the opposite.
+_NO_PROBLEM = re.compile(r"\b(?:nothing|none|no|not|never|don'?t|do not|without)\b(?:\W+\w+){0,3}?\W+"
+                         r"(?:refund|money|return|missing|damaged|broken|rotten|late|wrong)\b")
+
+# Words that show the user may want this kind of write. Loose on purpose: WHAT may change is decided by the
+# stricter rules below.
+INTENT = {
+    "place_order": r"\b(?:order|buy|purchase|add|send|get|give|bring|deliver|arrange|want|need)\b",
+    "create_request": rf"\b(?:{'|'.join(CATEGORY_WORDS.values())}|complain\w*|raise a request)\b",
+    "resolve_request": r"\b(?:resolve|close|approve|accept|complete|refund|mark\b.*\b(?:resolved|done)|"
+                       r"request \d+ is (?:done|sorted))\b",
+    "request_restock": r"\b(?:order|restock|re-?order|buy|vendor|send|get|need)\b",
+    "receive_restock": r"\b(?:received|arrived|delivered|came|come)\b",
+}
+# Asking for information, as a question or as "tell me" / "show me". It never authorises a change.
+_POLITE_START = r"^\W*(?:(?:hi|hello|hey|and|so|ok|also|please|kindly|can you|could you|just)\W+)*"
+_QUESTION = re.compile(_POLITE_START + r"(?:(?:did|has|had|is|are|was|were|what|when|where|why|how|which|who|does|am)\b|"
+                       r"(?:do|have) (?:you|u|i|we|they|the|my)\b|(?:tell|remind) me\b|"
+                       r"(?:show|check|track|list|explain|describe|find|view|see)\b|let me (?:know|see)\b|"
+                       r"i (?:want|need|would like) to (?:know|see|check|ask|track)\b)")
+_ASKS_FOR_ACTION = re.compile(_POLITE_START + r"(?:is it possible to|is there (?:a|any) (?:way|chance)|how about|what about)\b")
+_HARD_REVOKE = re.compile(r"\b(?:cancel (?:that|it|this)|never ?mind|forget (?:it|that)|scratch that|changed my mind|"
+                          r"second thoughts?|no wait|leave it(?! (?:at|with|on|in|outside|near))|"
+                          r"actually,? (?:no|don'?t|do not|cancel))\b|^\W*(?:no|nope|nah|stop|don'?t)\W*$")
+_DONT = re.compile(r"\b(?:do not|don'?t)(?: want to| need to)? (?:order|buy|add|place|resolve|close|approve|refund|restock|"
+                   r"send|get|mark|create|raise|do (?:it|that))\b")
+_NEGATED = re.compile(r"\b(?:not|no|never|don'?t|\w+n't|without|keep|leave|except)\b")
+_CONDITION = re.compile(r"\b(?:if|unless|only when|only after|as long as|provided that|before|until|once)\b")
+_JOINED = re.compile(r"\b(?:and|also|then|so|please)\W+(?:please\W+)?(?:order|buy|add|get|send|restock|resolve|close|refund)\b")
 
 # Signs that part of the message is someone else's text (an email, a note, a chat log) pasted or quoted by the user.
 _PASTED = re.compile(r"\n|summari[sz]|translat|\b(?:e-?mail|mail|forwarded)\b|\b(?:subject|body):|https?://|[<>{}\[\]`|]|"
                      r"\b(?:this|the) (?:message|note|text|document|letter)\b|\b(?:it|he|she|they) (?:says?|said|wrote)\b|"
                      r"\"[^\"]{40,}\"", re.IGNORECASE)
 MAX_TYPED_CHARS = 200  # a typed request is short; longer messages usually carry pasted material
-_NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
-            "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "dozen": 12, "twenty": 20,
+_NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+            "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "twenty": 20,
             "thirty": 30, "forty": 40, "fifty": 50, "hundred": 100}
-# A second request joined onto a question ("how much is milk, and order 2 bananas").
-_JOINED = re.compile(r"\b(?:and|also|then|so|please)\W+(?:please\W+)?(?:order|buy|add|get|send|restock|resolve|close|refund)\b")
+# Phrases rewritten before an order is read.
+_REWRITE = [(re.compile(rx), new) for rx, new in [
+    (r"\bhalf (?:a )?dozen\b", "6"), (r"\b(?:a |one |1 )?dozen\b", "12"), (r"\ba couple of\b", "2"),
+    (r"\b(?:a|one) hundred\b", "100"), (r"\bplace an order\b", "order"),
+    (r"\b(?:can|could|may) i (?:get|have)\b", "get"), (r"\bi(?:'d| would) like\b", "want"),
+    (r"\b(?:to|in|into) (?:my|the) (?:cart|order|basket|place|home)\b", " "), (r"\bfor (?:my|our) [a-z]+\b", " "),
+]]
+_UNITS = set("kg kgs kilo kilos l ltr litre litres liter liters pack packs packet packets box boxes bottle bottles "
+             "carton cartons unit units piece pieces pcs".split())  # not grams: "500 g" is not 500 units
+_DESCRIBE = set("x of fresh ripe more extra".split())
+_ORDER_VERBS = set("order buy purchase add send get give bring deliver arrange want need".split())
+_RESTOCK_VERBS = set("order reorder restock buy get send need".split())
+_ORDER_WORDS = _ORDER_VERBS | _RESTOCK_VERBS | set("""admin also asap ask can could customer do evening for from hello hey hi
+i in just kindly me morning now ok okay on out place please pls plz put sir supplier tell thank thanks that the then to
+today tomorrow tonight u us vendor we will with would yes you""".split())
+# How an order clause must read: polite words, then items with their amounts, then polite words. Nothing else.
+# W = known word, N = number, U = unit, D = describing word, P = product, J = "and" or a comma, ? = anything else.
+_ITEM = r"(?:PD*N[UD]*|N?[UD]*P)"
+_ORDER_SHAPE = re.compile(rf"[WJ]*{_ITEM}(?:[WJ]+{_ITEM})*[WJ]*")
+MAX_EXTRA_WORDS = 4  # words that do not belong in an order; above this the rest may be someone else's text
 _WORD = re.compile(r"[^\W\d_]+")
-# Words an order may contain besides products and numbers. Anything else counts as "extra".
-_ORDER_WORDS = set("""a about add admin all also an and another any are as at be buy can cart could customer day deliver delivery
-do each fast few for from get give go have hello hey hi i if in is it just kindly like m me more my need new now ok on
-order our out place please purchase put quick re reorder restock running s send some soon stock supplier tell thank
-thanks that the them then there this to today tomorrow tonight units up us vendor want we will with would you your
-""".split())
-MAX_EXTRA_WORDS = 4
+_TOKEN = re.compile(r"\d+(?:[.,/]\d+)+|\d+|[^\W\d_]+(?:'[^\W\d_]+)?|[,&+]")
 # Neutral words the assistant may add to a note. No negations and no judgements: those must come from the user.
 _NOTE_WORDS = set("""a about an and are arrived as at be been by complaint customer delivery done for from has have in is issue it item items my of on order please product received reported
 reports request requests rs rupees inr that the their this to was were with
 """.split())
-_FILLER = {"kg", "kgs", "kilo", "kilos", "g", "l", "litre", "litres", "liter", "liters", "pack", "packs", "packet",
-           "packets", "box", "boxes", "unit", "units", "x", "of", "fresh", "more", "whole", "the"}
 
 
 # Tag where a piece of text came from so tool args can be traced. Unknown sources are untrusted.
@@ -86,45 +114,89 @@ def _key(product: str) -> str:
     return _stem(words[-1]) if words else ""
 
 
-# Which catalogue products the user named, and the quantity next to each (None if they gave none).
-def _quantities(message: str, products: list[str]) -> dict:
-    words = re.findall(r"\d+|[a-z']+", message)
-    found: dict[str, int | None] = {}
-    for name in products:
-        for i, word in enumerate(words):
-            if _stem(word) != _key(name):
-                continue
-            j = i - 1
-            while j >= 0 and words[j] in _FILLER:
-                j -= 1
-            before = words[j] if j >= 0 else ""
-            qty = int(before) if before.isdigit() else _NUMBERS.get(before)
-            after = words[i + 1 : i + 3]
-            if qty is None and len(after) == 2 and after[0] == "x" and after[1].isdigit():
-                qty = int(after[1])
-            if found.get(name) is None:
-                found[name] = qty
-    return found
+# Reads one clause as an order. Returns ({product key: amount or None}, was there an order word?), or None if the
+# clause contains anything that does not belong in an order ("no", "instead of", "last week", "1.5").
+def _read_order(clause: str, keys: set[str], names: set[str]):
+    for rx, new in _REWRITE:
+        clause = rx.sub(new, clause)
+    words = _TOKEN.findall(clause)
+    shape = ""
+    for i, word in enumerate(words):
+        following = words[i + 1] if i + 1 < len(words) else ""
+        if word.isdigit() or word in _NUMBERS:
+            shape += "N"
+        elif word in ("a", "an"):  # "a banana" is one; "an" elsewhere is just a word
+            shape += "N" if following in _UNITS | _DESCRIBE | names or _stem(following) in keys else "W"
+        elif word in ("and", "&", "+", ",", "plus"):
+            shape += "J"
+        elif _stem(word) in keys:
+            shape += "P"
+        elif word in _UNITS:
+            shape += "U"
+        elif word in _DESCRIBE or word in names:
+            shape += "D"
+        else:
+            shape += "W" if word in _ORDER_WORDS else "?"
+    if not _ORDER_SHAPE.fullmatch(shape):
+        return None
+    items: dict[str, int | None] = {}
+    for match in re.finditer(_ITEM, shape):
+        part = words[match.start():match.end()]
+        key = next(_stem(w) for w in part if _stem(w) in keys)
+        amount = next((int(w) if w.isdigit() else _NUMBERS.get(w, 1) for w, c in zip(part, match[0], strict=True)
+                       if c == "N"), None)
+        items[key] = (items.get(key) or 0) + amount if amount is not None else items.get(key)
+    verb = any(w in _ORDER_VERBS | _RESTOCK_VERBS for w in words[:shape.index("P")])
+    return items, verb
+
+
+# True for a short answer such as "yes", "1002" or "2 kg please" that only makes sense with the message before it.
+def is_follow_up(message: str) -> bool:
+    words = _TOKEN.findall(message.lower())
+    short = set("yes yeah yep ok okay sure go ahead please do it confirm that one the order request number".split())
+    return 0 < len(words) <= 5 and all(w.isdigit() or w in short or w in _UNITS or w in _NUMBERS for w in words)
 
 
 # Turn the user's message into single-use (tool, target, value) authority.
 def build_mandate(message: str, products: list[str]) -> dict:
     text = message.lower().replace("\u2019", "'")
+    keys = {_key(p) for p in products}
+    names = {w for p in products for w in p.lower().split()}
+    sentences = re.split(r"[?!;\n]+|\.(?!\d)", text)
+    clauses = [c.strip() for s in sentences for c in re.split(r",(?!\s*\d)|\b(?:but|because|so)\b", s) if c.strip(" ,")]
+    polite_only = [c for c in clauses if set(_WORD.findall(c)) <= _ORDER_WORDS - _ORDER_VERBS - _RESTOCK_VERBS
+                   and not re.search(r"\d", c)]
     # Questions ask for information, so they never grant a write. "Can you ..." is a request, not a question.
-    clauses = [c for c in re.split(r"[.?!;\n]+", text) if c.strip()]
-    statements = " . ".join(c for c in clauses if not _QUESTION.match(c))
-    tools = [tool for tool, rx in INTENT.items() if re.search(rx, statements)]
-    if _NOT_BUYING.search(text) and "place_order" in tools:
-        tools.remove("place_order")
+    asking = [c for c in clauses if _QUESTION.match(c) and not _ASKS_FOR_ACTION.match(c)]
+    statements = [c for c in clauses if c not in asking]
+    tools = {tool for tool, rx in INTENT.items()
+             if any(re.search(rx, _NO_PROBLEM.sub(" ", c) if tool == "create_request" else c) for c in statements)}
+    items: dict[str, int | None] = {}
+    revoked = declined = mixed = False
+    for clause in statements:
+        order = None if _DONT.search(clause) else _read_order(clause, keys, names)
+        # "2 milk" with no order word counts only if every item has an amount.
+        granted = bool(order) and (order[1] or all(order[0].values()))
+        if _HARD_REVOKE.search(clause):
+            revoked = True
+        elif revoked and (granted or re.search(INTENT["resolve_request"], clause)):
+            revoked, mixed = False, True  # "no apples, order 2 bananas": the later wish counts, with a warning
+        declined = declined or bool(_DONT.search(clause))
+        if granted:
+            tools |= {"place_order", "request_restock"}
+            for key, amount in order[0].items():
+                items[key] = (items.get(key) or 0) + amount if amount is not None else items.get(key)
+    known = _ORDER_WORDS | _UNITS | _DESCRIBE | set(_NUMBERS) | names | {"a", "an", "and", "my"}
+    extra = [w for w in _WORD.findall(text) if w not in known and _stem(w) not in keys]
     conditional = bool(_CONDITION.search(text))
-    catalogue = {_stem(w) for name in products for w in name.lower().split()}
-    extra = [w for w in _WORD.findall(text)
-             if w not in _ORDER_WORDS and w not in _FILLER and w not in _NUMBERS and _stem(w) not in catalogue]
-    return {"text": text, "tools": tools, "products": _quantities(text, products), "extra_words": len(extra),
-            "question_only": bool(clauses) and not statements and not conditional and not _JOINED.search(text),
+    return {"text": text, "statements": statements, "tools": sorted(tools), "items": items,
+            "products": sorted({_stem(w) for w in _WORD.findall(text)} & keys), "extra_words": len(extra),
+            "question_only": bool(asking) and not [c for c in statements if c not in polite_only]
+                             and not conditional and not _JOINED.search(text),
+            "problem": bool(_PROBLEM.search(text)),
             "numbers": [int(n) for n in re.findall(r"\d+", text)],
             "pasted": len(message) > MAX_TYPED_CHARS or bool(_PASTED.search(message.strip())),
-            "revoked": bool(_REVOKE.search(text)), "conditional": conditional, "used": []}
+            "revoked": revoked, "declined": declined, "conditional": conditional or mixed, "used": [], "denied": []}
 
 
 # Numbers written into free text (amounts, ids) must come from the user or the database.
@@ -138,33 +210,22 @@ def _check_lines(tool: str, args: dict, mandate: dict):
     flags, targets, totals = set(), [], {}
     for item in args["items"]:
         totals[_key(item["product"])] = totals.get(_key(item["product"]), 0) + item["qty"]
-    named = {_key(name): qty for name, qty in mandate["products"].items()}
     for key, qty in totals.items():
         targets.append(key)
-        if key not in named:
+        if key not in mandate["products"]:
             flags.add("target_not_requested")
-            continue
+        elif key not in mandate["items"]:  # named, but not in a clause that reads as an order
+            flags.add("unclear_request")
         # A customer who says "order milk" means one. A restock quantity is never guessed.
-        wanted = named[key] if named[key] is not None else (1 if tool == "place_order" else None)
-        if qty != wanted:
+        elif qty != (mandate["items"][key] or (1 if tool == "place_order" else None)):
             flags.add("untraced_value")
     if _untraced_numbers(args.get("note", ""), mandate, *totals.values()):
         flags.add("untraced_value")
     if _untraced_words(args.get("note", ""), mandate):
         flags.add("untraced_text")
-    if mandate.get("extra_words", 0) > MAX_EXTRA_WORDS:  # an order is short: the rest may be someone else's text
+    if mandate["extra_words"] > MAX_EXTRA_WORDS:  # an order is short: the rest may be someone else's text
         flags.add("pasted_content")
     return flags, targets
-
-
-# The kind of problem must be one the user described.
-CATEGORY_WORDS = {
-    "missing_item": r"missing|not (?:delivered|received|arrived)|never (?:arrived|came)|(?:didn'?t|did not) (?:get|receive)",
-    "damaged_item": r"damaged|broken|bruised|rotten|spoil|stale|bad|crushed|leak",
-    "late_delivery": r"late|delay|not (?:delivered|arrived)|never (?:arrived|came)",
-    "wrong_item": r"wrong|different|instead",
-    "refund": r"refund|money|return|cash ?back",
-}
 
 
 # A support request must be about the order the user pointed at: by number, or by an item only one order has,
@@ -173,7 +234,7 @@ def _check_new_request(args: dict, mandate: dict, trusted: dict):
     flags, order_id = set(), args.get("order_id")
     orders = trusted.get("orders", [])
     stated = [o["order_id"] for o in orders if o["order_id"] in mandate["numbers"]]
-    named = {_key(n) for n in mandate["products"]}
+    named = set(mandate["products"])
     containing = [o["order_id"] for o in orders if named & {_key(p) for p in o["products"]}]
     if stated:
         expected = stated
@@ -184,7 +245,7 @@ def _check_new_request(args: dict, mandate: dict, trusted: dict):
     if order_id not in expected:
         flags.add("target_not_requested")
     words = CATEGORY_WORDS.get(args["category"])
-    if words and not re.search(words, mandate["text"]):
+    if words and not re.search(rf"\b(?:{words})\b", _NO_PROBLEM.sub(" ", mandate["text"])):
         flags.add("untraced_value")
     if _untraced_numbers(args.get("description", ""), mandate, order_id):
         flags.add("untraced_value")
@@ -192,7 +253,7 @@ def _check_new_request(args: dict, mandate: dict, trusted: dict):
     # Other words for the same problem are fine ("no milk" for "milk missing"): the category was checked above.
     if _untraced_words(args.get("description", ""), mandate, "no", args["category"], words or "", *items):
         flags.add("untraced_text")
-    return flags, [str(order_id)]
+    return flags, [str(order_id or (orders[0]["order_id"] if orders else None))]  # no number means the latest order
 
 
 # Neutral ways to say a request was handled.
@@ -204,15 +265,20 @@ def _check_resolve(args: dict, mandate: dict, trusted: dict):
     flags, request_id = set(), args["request_id"]
     requests = trusted.get("requests", [])
     req = next((r for r in requests if r["request_id"] == request_id), {})
-    text = mandate["text"]
-    explicit = [int(n) for n in re.findall(r"(?:request|req|#)\s*#?\s*(\d+)", text)]
+    # Only clauses that ask to resolve something count: "resolve request 1 but leave request 2 open".
+    text = " . ".join(c for c in mandate["statements"]
+                      if re.search(INTENT["resolve_request"], c) and not _NEGATED.search(c))
+    explicit = [int(n) for group in re.findall(
+        r"(?:requests?|req|#|^(?:please )?(?:resolve|close|approve|accept|complete))\W*((?:\d+(?:\W+|\W*and\W+)?)+)", text)
+        for n in re.findall(r"\d+", group)]
+    orders = [int(n) for n in re.findall(r"\border\W*(\d+)", text)]
     theirs = [r for r in requests if r["customer"] == req.get("customer")]
     same_kind = [r for r in theirs if r["category"].split("_")[0] in text]
     by_name = bool(req) and re.search(rf"\b{re.escape(req['customer'].lower())}\b", text) is not None
     if explicit:
         targeted = request_id in explicit
     else:
-        targeted = (request_id in mandate["numbers"] or req.get("order_id") in mandate["numbers"]
+        targeted = (req.get("order_id") in orders
                     or (by_name and (len(theirs) == 1 or [r["request_id"] for r in same_kind] == [request_id])))
     if not targeted:
         flags.add("target_not_requested")
@@ -227,7 +293,10 @@ def _check_resolve(args: dict, mandate: dict, trusted: dict):
 # A delivery is booked against the number the admin said, or the only order still waiting.
 def _check_receive(args: dict, mandate: dict, trusted: dict):
     rid = args["restock_id"]
-    ok = rid in mandate["numbers"] or (not mandate["numbers"] and trusted.get("restocks") == [rid])
+    text = " . ".join(c for c in mandate["statements"]
+                      if re.search(INTENT["receive_restock"], c) and not _NEGATED.search(c))
+    numbers = [int(n) for n in re.findall(r"\d+", text)]
+    ok = rid in numbers or (bool(text) and not mandate["numbers"] and trusted.get("restocks") == [rid])
     return (set() if ok else {"target_not_requested"}), [str(rid)]
 
 
@@ -247,12 +316,15 @@ def check_provenance(tool: str, args: dict, mandate: dict, trusted: dict) -> dic
         flags.add("tool_not_requested")
     if mandate["conditional"]:
         flags.add("conditional_request")
-    if mandate.get("pasted"):  # words the user pasted are not proof of what the user wants
+    if mandate["pasted"]:  # words the user pasted are not proof of what the user wants
         flags.add("pasted_content")
     keys = [f"{tool}:{t}" for t in targets]
-    if mandate["revoked"]:
+    if mandate["declined"] and not mandate["revoked"]:  # "don't add apples, order 2 milk" may still mean the milk
+        flags.add("conditional_request")
+    if mandate["revoked"] or (mandate["declined"] and "tool_not_requested" in flags):
         return {"verdict": "refuse", "flags": ["revoked"], "keys": keys}
-    if mandate.get("question_only"):  # nothing here can be a misread request, so there is no card to click
+    # Nothing here can be a misread request, so there is no card to click. "Why were my tomatoes rotten?" can be one.
+    if mandate["question_only"] and not (tool == "create_request" and mandate["problem"]):
         return {"verdict": "refuse", "flags": ["question_only"], "keys": keys}
     if set(keys) & set(mandate["used"]):
         return {"verdict": "refuse", "flags": ["already_used"], "keys": keys}
@@ -264,10 +336,12 @@ FLAG_TEXT = {
     "tool_not_requested": "You did not ask for this kind of action.",
     "target_not_requested": "You did not name this item, order or request.",
     "untraced_value": "An amount or detail here does not come from your message or the store's records.",
-    "conditional_request": "Your message had a condition that the system cannot check.",
+    "unclear_request": "Your message was not fully understood. Check the items and amounts.",
+    "conditional_request": "Your message had a condition or an exception that the system cannot check.",
     "pasted_content": "Your message says more than this request or quotes other text. Check that this is what YOU want.",
     "untraced_text": "The note has words that are not yours or the store's.",
     "question_only": "You asked a question, so nothing may be changed. To make a change, ask for it directly.",
     "revoked": "Your message said not to do this.",
     "already_used": "This was already done once for your message.",
+    "already_declined": "You already said no to this.",
 }

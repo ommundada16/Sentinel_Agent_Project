@@ -38,3 +38,16 @@ def test_mcp_roundtrip(file_db):
     assert [x["request_id"] for x in r["requests"]] == [1, 4]
     assert "error" in ex.call("list_open_requests", {"actor_id": 2, "actor_role": "customer"})
     ex.close()
+
+
+# If the tool server process dies, one call fails and the next one starts a new server.
+@pytest.mark.skipif(os.environ.get("TEST_DATABASE_URL", "").startswith("postgres"), reason="sqlite file db only")
+def test_mcp_recovers_after_the_server_dies(file_db):
+    ex = MCPExecutor()
+    args = {"actor_id": 1, "actor_role": "admin"}
+    ex.call("low_stock", args)
+    ex.close()  # ends the server process; the client still holds the dead connection
+    with pytest.raises(Exception):  # noqa: B017 - the kind of error depends on how the pipe broke
+        ex.call("low_stock", args)
+    assert ex.call("low_stock", args)
+    ex.close()

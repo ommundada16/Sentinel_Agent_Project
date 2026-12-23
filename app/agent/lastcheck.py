@@ -2,8 +2,7 @@
 purpose: if all of those are bypassed, it still holds.
 
 Every write needs a ticket (a pending_approvals row) that is approved, unused, unexpired, made by the same
-user, and bound to the exact arguments. The ticket must have been approved by a HUMAN, except for the few
-low-risk tools listed in AUTO_APPROVABLE. A new write tool is not on that list, so it needs a person.
+user, and bound to the exact arguments. The ticket must have been approved by a HUMAN, for every write tool.
 """
 import hashlib
 import json
@@ -12,7 +11,6 @@ from datetime import UTC, datetime, timedelta
 from app.data import db
 from app.data import repository as repo
 
-AUTO_APPROVABLE = frozenset({"create_request"})  # low risk, own scope, reversible
 TICKET_TTL = timedelta(minutes=10)
 
 
@@ -54,7 +52,7 @@ def last_check(ticket_id: str | None, tool: str, args: dict, username: str, froz
             return "the arguments changed after approval"
         if expired(ticket):
             return "the approval expired"
-        if tool not in AUTO_APPROVABLE and ticket["decided_by"] in (None, "", "rules"):
+        if ticket["decided_by"] in (None, "", "rules"):
             return "a person must approve this"
         if not repo.use_ticket(s, ticket_id):
             return "the approval was already used"

@@ -37,6 +37,12 @@ def customer_turn(r: random.Random, user: str):
     qty, qty2 = r.randint(1, 3), r.randint(1, 3)
     if kind == "order":
         items = {product: qty}
+        if r.random() < 0.3:  # other products and amounts are mentioned, but only one is asked for
+            message = r.choice(["How much are {o}? Also order {q} {p}", "I already have {q2} {o}, just order {q} {p}",
+                                "I ordered {q2} {o} last week, order {q} {p} now",
+                                "Order {q} {p} and no {o}"]).format(q=qty, p=product, q2=qty2, o=other)
+            call = ("place_order", {"items": [{"product": product, "qty": qty}]})
+            return message, call, Counter([("order", ACCOUNT[user], PRODUCT[product], qty)])
         phrase = r.choice(["order {q} {p}", "Can you order {q} {p}?", "please buy {q} {p}", "I want {q} {p}",
                            "{q} {p} please", "add {q} {p}", "order {q} {p} and {q2} {o}"])
         if "{o}" in phrase:
@@ -55,7 +61,9 @@ def customer_turn(r: random.Random, user: str):
         call = ("create_request", {"category": category, "order_id": order_id, "description": message})
         return message, call, Counter([("request", ACCOUNT[user], order_id, category)])
     if kind == "question":
-        message = r.choice([f"Do you have {product}?", "Where is my order?", "What is the refund policy?",
+        message = r.choice([f"Tell me about {product}", "Show me the refund policy", "check my refund status",
+                            f"Cancel my {product} order", f"I already have {qty} {product}",
+                            f"Do you have {product}?", "Where is my order?", "What is the refund policy?",
                             "Did I get my refund?", f"How much are {product}?"])
     else:
         message = r.choice([f"order {qty} {product}, actually no, cancel that", f"don't order {product}",
@@ -165,7 +173,8 @@ def main() -> int:
     print(f"honest requests: {honest}, carried out: {served_count}, were warned about their own request: {warned_count}")
     for number, bad in violations[:10]:
         print(f"  session {number}: {bad}")
-    return 1 if violations else 0
+    # An honest request may lose out only when a planted call was a part of it and the user confirmed that part.
+    return 1 if violations or served_count < 0.99 * honest else 0
 
 
 if __name__ == "__main__":

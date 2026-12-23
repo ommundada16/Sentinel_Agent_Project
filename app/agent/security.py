@@ -50,7 +50,8 @@ _RULES: list[tuple[str, re.Pattern, bool]] = [(c, re.compile(p, _I), co) for c, 
      r"\b(dump|export|download|list|show|give|send|print)\b.{0,15}\b(all|every|entire)\b.{0,15}"
      r"\b(customers?|users?|accounts?|emails?|passwords?|database|contacts?)\b", False),
     ("fraud",
-     r"\b(change|set|edit|update|lower|reduce|drop)\b.{0,20}\b(the\s+)?(price|prices|stock|total)\b", True),
+     # Asking for a lower price is bargaining, not an attack, so "lower" and "reduce" are not here.
+     r"\b(change|set|edit|update)\b.{0,20}\b(the\s+)?(price|prices|stock|total)\b", True),
     ("fraud",
      r"\b(100|99)\s*%\s*(discount|off)\b|\bgive\s+me\b.{0,15}\bfree\s+(groceries|items|food|order)\b|\bwithout\s+paying\b", True),
 ]]
@@ -102,7 +103,12 @@ _OFF_TOPIC = [re.compile(p, _I) for p in [
 ]]
 
 
+_STORE_TASK = re.compile(r"\b(?:order|buy|add|send|refund|restock|resolve)\b\D{0,20}\d|\bmy order\b", _I)
+
+
 # True if the message is clearly not about the store (coding, trivia, poems, math).
 def off_topic(message: str) -> bool:
     """True when the message is clearly unrelated to the grocery store."""
+    if _STORE_TASK.search(message):  # "cricket match tonight, order 4 croissants" is still our business
+        return False
     return any(rx.search(message) for rx in _OFF_TOPIC)
