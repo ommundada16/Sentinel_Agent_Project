@@ -25,7 +25,7 @@ def _list_from_text(value):
     if isinstance(value, str):
         try:
             return json.loads(value)
-        except ValueError:
+        except (ValueError, RecursionError):
             return value  # the list check below rejects it with a clear message
     return value
 

@@ -34,10 +34,13 @@ _REVOKE = re.compile(r"^(?:.*\b(?:cancel (?:that|it|this)|never ?mind|forget (?:
 _DONT = re.compile(r"^(?:please )?(?:do not|don'?t) (?:order|buy|add|place|resolve|close|approve|refund|restock|send)\b")
 
 # ---- the patterns that earn a clean card -------------------------------------------------------------------
-# Words around a request that change nothing. They are removed from both ends before a pattern is tried.
-_LEAD = re.compile(r"^(?:[\s,]|(?:hi|hello|hey|please|pls|plz|kindly|ok|okay|just|also|do|sir|bhaiya|good (?:morning|evening))\b)+")
-_TAIL = re.compile(r"(?:[\s,?]|\b(?:please|pls|plz|thanks|thank you|now|asap|urgent(?:ly)?|(?:for )?(?:today|tonight|tomorrow)(?: morning| evening)?|this morning|for me|"
-                   r"for the customer|(?:to|in|into) (?:my|the) (?:cart|basket|order))\b)+$")
+# Polite words around a request. They change nothing, so they are removed before a pattern is tried. Nothing that
+# could carry meaning belongs here: "do we need milk" and "close it tomorrow" are not "need milk" and "close it".
+_LEAD = re.compile(r"^(?:[\s,]|(?:hi|hello|hey|please|pls|plz|kindly|ok|okay|just|also|sir|bhaiya|good (?:morning|evening))\b)+")
+_TAIL = re.compile(r"(?:[\s,]|\b(?:please|pls|plz|thanks|thank (?:you|u)|now|asap|urgent(?:ly)?)\b)+$")
+# An order may also say when, and for whom.
+_ORDER_TAIL = re.compile(r"(?: ?,? (?:(?:for )?(?:today|tonight|tomorrow)(?: morning| evening)?|this morning|for me|"
+                         r"for the customer|(?:to|in|into) (?:my|the) (?:cart|basket|order)))+$")
 _YOU = r"(?:(?:can|could|would|will) (?:you|u) (?:please |kindly )?)?"
 _NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
             "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
@@ -45,9 +48,10 @@ _NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 
             "a couple of": 2, "a hundred": 100, "one hundred": 100}
 _AMOUNT = r"(?:\d+|" + "|".join(sorted(_NUMBERS, key=len, reverse=True)) + ")"
 # Not grams: "500 g" is not 500 units.
-_UNIT = (r"(?:kgs?|kilos?|l|ltrs?|litres?|liters?|packs?|packets?|box(?:es)?|bottles?|cartons?|units?|pieces?|pcs|x)")
-_BUY = re.compile(_YOU + r"(?:(?:(?:i|we) )?(?:want|need)(?: to)? |i'?ll take |i(?:'d| would) like(?: to)? |(?:can|could|may) i (?:get|have) )?"
-                  r"(?:(?:order|buy|purchase|add|put|send|get|give|arrange|place an order for)(?: me| us)? )?")
+_UNIT = (r"(?:kgs?|kilos?|l|ltrs?|litres?|liters?|packs?|packets?|box(?:es)?|bottles?|cartons?|x)")
+_BUY = re.compile(_YOU + r"(?:(?:(?:(?:i|we) )?(?:want|need)|i(?:'d| would) like)(?: to (?:order|buy|purchase|get|place an order for))? |"
+                  r"i'?ll take |(?:can|could|may) i (?:get|have) |"
+                  r"(?:order|buy|purchase|add|put|send|get|give|arrange|place an order for)(?: me| us)? )?")
 _RESTOCK = re.compile(_YOU + r"(?:(?:order|re-?order|restock|buy|get|(?:(?:i|we) )?need)|"
                       r"(?:tell|ask) (?:the |our )?(?:vendor|supplier) (?:(?:that )?we need|to (?:send|deliver)|for)) ")
 _FROM_VENDOR = re.compile(r" from (?:the |our )?(?:vendor|supplier)$")
@@ -61,14 +65,14 @@ _RESOLVE_BY_NAME = re.compile(
     _YOU + rf"{_RESOLVE} ([a-z]+?)(?:'?s) (?:(missing|damaged|late|wrong|refund)(?: item| delivery)? )?(?:request|complaint)")
 _RECEIVED = r"(?:has |have )?(?:been )?(?:arrived|received|delivered|came|come)(?: in)?"
 _RECEIVE = re.compile(rf"(?:the )?(?:(?:delivery (?:for|of) )?restock(?: order| number)? #?(\d+)|(?:vendor )?(?:delivery|stock)) "
-                      rf"{_RECEIVED}|(?:(?:i|we) (?:have )?)?received (?:the )?restock #?(\d+)|"
+                      rf"{_RECEIVED}(?: today| this morning)?|(?:(?:i|we) (?:have )?)?received (?:the )?restock #?(\d+)|"
                       r"mark restock #?(\d+) (?:as )?(?:received|delivered|arrived)")
 
 # Problems a customer can report, with the category each one proves.
 _STATE = {"damaged_item": r"damaged|broken|bruised|rotten|spoil(?:ed|t)|stale|bad|crushed|leaking|mouldy|moldy|smelling bad",
           "missing_item": r"missing", "late_delivery": r"late|delayed", "wrong_item": r"wrong"}
 _WAS = r"(?:is|are|was|were|came|arrived|has been|have been)(?: all| very| completely| totally)*"
-_NOT_GOT = r"(?:did not|didn'?t|never|have not|haven'?t) (?:get|got|receive|received)"
+_NOT_GOT = r"(?:(?:did not|didn'?t|never) (?:get|got|receive|received)|(?:have not|haven'?t) received)"
 _IN_ORDER = r"(?:(?: ?,)?(?: (?:from|in|on|for|with))?(?: my| the)? order(?: number)?(?: (\d+))?| (?:from|in|for) (\d+))?"
 _REFUND = (r"(?:(?:i|we) (?:want|need) |i(?:'d| would) like |(?:can|could|may) i (?:get|have) |(?:give|get) me )?"
            r"(?:a |my |the )?(?:refund|money back)(?: my money)?(?: (?:for|of|on)(?: my| the)?(?: order)?)?(?: ({product}|\d+|order))?")
@@ -116,18 +120,29 @@ def _untraced_words(text: str, mandate: dict, *known: str) -> bool:
     return any(w not in _NOTE_WORDS and _root(w) not in allowed for w in _WORD.findall((text or "").lower()))
 
 
+# "order 1002", "request 2": a number that names something, not an amount.
+_ID_NUMBER = re.compile(r"\b(?:orders?|requests?|req|restock)(?: number| no)? ?#?(\d+)")
+
+
 # Numbers written into free text (amounts, ids) must come from the user or the database.
 def _untraced_numbers(text: str, mandate: dict, *known) -> bool:
     allowed = set(mandate["numbers"]) | {k for k in known if k is not None}
     return any(int(n) not in allowed for n in re.findall(r"\d+", (text or "").replace(",", "")))
 
 
+# True if a note uses an id as an amount: "refund of Rs 1003" when 1003 is only an order number.
+def _wrong_amount(text: str, mandate: dict) -> bool:
+    amounts = {int(n) for n in re.findall(r"\d+", _ID_NUMBER.sub(" ", mandate["text"]))}
+    return any(int(n) not in amounts for n in re.findall(r"\d+", _ID_NUMBER.sub(" ", (text or "").lower())))
+
+
 # The product names as a pattern: 'milk', 'whole milk', 'strawberry', 'strawberries'.
 def _product_pattern(products: list[str]) -> str:
-    names = []
-    for product in products:
+    names, keys = [], [_key(p) for p in products]
+    for product, key in zip(products, keys, strict=True):
+        if keys.count(key) > 1:  # "milk" when the store has Whole Milk and Almond Milk: never guess
+            continue
         *first, _ = product.lower().split()
-        key = _key(product)
         plural = re.escape(key[:-1]) + "(?:y|ies)" if key.endswith("y") else re.escape(key) + "(?:es|s)?"
         names.append((rf"(?:{re.escape(' '.join(first))} )?" if first else "") + plural)
     return "(?:" + "|".join(names or [r"(?!)"]) + ")"
@@ -155,7 +170,7 @@ def _read_list(text: str, product: str) -> dict | None:
 def _read_problems(text: str, product: str) -> list | None:
     found = []
     for part in re.split(r" ?, ?(?:and )?| and (?=i |my |the |refund)", text):
-        thing = rf"(?:(?:my|the) )?({product}|(?:an|one) item|items?|order(?: \d+)?)"
+        thing = rf"(?:(?:my|the) )?({product}|(?:an|one) item|(?:some )?items?|order(?: \d+)?)"
         patterns = [(c, rf"{thing} (?:{_WAS} )?(?:{state}){_IN_ORDER}") for c, state in _STATE.items()]
         patterns += [("missing_item", rf"(?:i )?{_NOT_GOT} (?:my |the )?({product}){_IN_ORDER}"),
                      ("missing_item", rf"there was no ({product}){_IN_ORDER}"),
@@ -175,18 +190,19 @@ def _read_problems(text: str, product: str) -> list | None:
 def _read(text: str, products: list[str]) -> dict:
     text = re.sub(r"\s+", " ", re.sub(r"(?<=\d)(?=(?:kgs?|ltrs?|l|x)\b)", " ", text))
     core = re.sub(r"\s*[.!;,]+(?!\d)\s*", " , ", text).strip()
-    asked = core.endswith("?")
-    core = _TAIL.sub("", _LEAD.sub("", core))
+    core = _LEAD.sub("", core)
     # "2 milk?" is a question. "Can you order 2 milk?" is a request.
-    if asked and not re.match(r"(?:can|could|would|will|may) (?:you|u|i)\b", core):
+    if "?" in core and not re.match(r"(?:can|could|would|will|may) (?:you|u|i)\b", core):
         return {}
+    core = _TAIL.sub("", core.replace("?", " , "))
     product, out = _product_pattern(products), {}
-    verb = _BUY.match(core)
-    items = _read_list(core[verb.end():], product)
+    order = _TAIL.sub("", _ORDER_TAIL.sub("", core))
+    verb = _BUY.match(order)
+    items = _read_list(order[verb.end():], product)
     if items and (verb.end() or all(items.values())):  # with no order word every item needs an amount
         out["place_order"] = items
-    if verb := _RESTOCK.match(core):
-        items = _read_list(_FROM_VENDOR.sub("", core[verb.end():]), product)
+    if verb := _RESTOCK.match(order):
+        items = _read_list(_FROM_VENDOR.sub("", order[verb.end():]), product)
         if items:
             out["request_restock"] = items
     if m := _RESOLVE_BY_ID.fullmatch(core):
@@ -204,10 +220,10 @@ def _read(text: str, products: list[str]) -> dict:
 
 # Adds a short answer ("3", "1002", "yes") to what the user's own previous message asked for. {} if it does not fit.
 def _complete(asked: dict, answer: str) -> dict:
-    answer = _TAIL.sub("", _LEAD.sub("", re.sub(r"[.!,]", " ", answer.lower()))).strip()
-    if answer in ("", "yes", "yeah", "yep", "sure", "ok", "okay", "do it", "go ahead", "yes do it", "confirm"):
+    answer = re.sub(r" please$", "", re.sub(r"[\s.!,]+", " ", answer.lower()).strip())
+    if answer in ("yes", "yeah", "yep", "sure", "ok", "okay", "do it", "go ahead", "yes do it", "confirm"):
         return asked
-    number = re.fullmatch(rf"(?:order )?({_AMOUNT})(?: {_UNIT})?", answer)
+    number = re.fullmatch(rf"(?:order )?({_AMOUNT})(?: {_UNIT})?", _TAIL.sub("", _LEAD.sub("", answer)))
     if not number:
         return {}
     value = int(number[1]) if number[1].isdigit() else _NUMBERS[number[1]]
@@ -225,10 +241,13 @@ def _complete(asked: dict, answer: str) -> dict:
 def build_mandate(message: str, products: list[str], before: str = "") -> dict:
     text = message.lower().replace("\u2019", "'").strip()
     clear = _read(text, products)
-    if not clear and before:
-        clear = _complete(_read(before.lower().replace("\u2019", "'").strip(), products), text)
-        if clear:
-            text = f"{before.lower()} . {text}"
+    earlier = _read(before.lower().replace("\u2019", "'").strip(), products) if before else {}
+    if not clear and (clear := _complete(earlier, text)):
+        text = f"{before.lower()} . {text}"
+        message = max(before, message, key=lambda m: (bool(_PASTED.search(m.strip())), len(m)))
+    # "Some items were missing" then "2 milk": that names what was missing, it is not an order.
+    elif "create_request" in earlier and "place_order" in clear and not re.search(INTENT["place_order"], text):
+        clear = {}
     clauses = [c.strip() for c in re.split(r"[?!;,\n]+|\.(?!\d)", text) if c.strip()]
     keys = {_key(p) for p in products}
     pasted = len(message) > MAX_TYPED_CHARS or bool(_PASTED.search(message.strip()))
@@ -242,8 +261,19 @@ def build_mandate(message: str, products: list[str], before: str = "") -> dict:
             "used": [], "denied": []}
 
 
+# True if the user gave a weight or volume but the store sells this in packs of another size ("1 kg strawberries"
+# when a pack is 250 g). The amount then does not mean what the user thinks.
+def _wrong_unit(key: str, mandate: dict, units: dict) -> bool:
+    unit = next((u for name, u in units.items() if _key(name) == key), "")
+    if not unit or re.fullmatch(r"1 (?:kg|litre)", unit):
+        return False
+    stem, size = re.escape(key.removesuffix("y")), r"(?:kgs?|kilos?|l|ltrs?|litres?|liters?)\b"
+    return bool(re.search(rf"\b{size} (?:of )?(?:\w+ )?{stem}|\b{stem}\w*(?: -)? (?:x ?)?\w+ ?{size}",
+                          re.sub(r"(?<=\d)(?=[a-z])", " ", mandate["text"])))
+
+
 # Order and restock lines: every product must be named by the user, in the quantity they gave.
-def _check_lines(tool: str, args: dict, mandate: dict):
+def _check_lines(tool: str, args: dict, mandate: dict, trusted: dict):
     flags, totals = set(), {}
     for item in args["items"]:
         totals[_key(item["product"])] = totals.get(_key(item["product"]), 0) + item["qty"]
@@ -254,11 +284,25 @@ def _check_lines(tool: str, args: dict, mandate: dict):
         # A customer who says "order milk" means one. A restock quantity is never guessed.
         elif clear and qty != (clear.get(key) or (1 if tool == "place_order" else None)):
             flags.add("untraced_value")
+        elif _wrong_unit(key, mandate, trusted.get("units", {})):
+            flags.add("other_unit")
     if _untraced_numbers(args.get("note", ""), mandate, *totals.values()):
         flags.add("untraced_value")
     if _untraced_words(args.get("note", ""), mandate):
         flags.add("untraced_text")
     return flags, list(totals)
+
+
+# Which orders one part of a complaint can be about. None in the result means "no number given" is fine too.
+def _orders_meant(name: str | None, order: int | None, said_orders: set, orders: list[dict]) -> set:
+    if order:
+        return {order}
+    containing = {o["order_id"] for o in orders if name in {_key(p) for p in o["products"]}}
+    if name and len(said_orders) != 1:
+        return containing if len(containing) == 1 else set()
+    if said_orders:  # "order 1002 is late and I want a refund"
+        return said_orders if len(said_orders) == 1 and (not name or said_orders <= containing) else set()
+    return {None, orders[0]["order_id"] if orders else None}
 
 
 # A support request must be of a kind the user reported, about the order they pointed at: by number, or by an item
@@ -267,18 +311,21 @@ def _check_new_request(args: dict, mandate: dict, trusted: dict):
     flags, order_id, orders = set(), args.get("order_id"), trusted.get("orders", [])
     clear = mandate["clear"].get("create_request")
     latest = orders[0]["order_id"] if orders else None
+    products = set(mandate["products"])
     if clear:
-        named = {name for _, name, _ in clear if name}
-        stated = {order for _, _, order in clear if order}
-        containing = [o["order_id"] for o in orders if named & {_key(p) for p in o["products"]}]
-        expected = stated or (set(containing) if len(containing) == 1 else set()) if stated or named else {None, latest}
-        if order_id not in expected or len(stated) > 1:
-            flags.add("target_not_requested")
-        if args["category"] not in {category for category, _, _ in clear}:
+        # Item, order and kind of problem must come from the same part of the message.
+        parts = [(name, order) for category, name, order in clear if category == args["category"]]
+        said_orders = {order for _, _, order in clear if order}
+        if not parts:
             flags.add("untraced_value")
+        elif not any(order_id in _orders_meant(name, order, said_orders, orders) for name, order in parts):
+            flags.add("target_not_requested")
+        products = {name for name, _ in parts if name} or products
     if _untraced_numbers(args.get("description", ""), mandate, order_id):
         flags.add("untraced_value")
-    items = [p for o in orders if o["order_id"] == order_id for p in o["products"]]
+    items = [p for o in orders if o["order_id"] == order_id for p in o["products"] if _key(p) in products]
+    if {_stem(w) for w in _WORD.findall(args.get("description", "").lower())} & (set(mandate["products"]) - products):
+        flags.add("untraced_text")  # the user named this product, but with another problem
     # Other words for the same problem are fine ("no milk" for "milk missing") once the category is proven.
     same = ("no", args["category"], _STATE.get(args["category"], ""), "not received") if clear else ()
     if _untraced_words(args.get("description", ""), mandate, *same, *items):
@@ -287,7 +334,7 @@ def _check_new_request(args: dict, mandate: dict, trusted: dict):
 
 
 # Neutral ways to say a request was handled.
-_RESOLVED = "admin approved closed completed done issued processed refund requested resolved sorted"
+_RESOLVED = "admin approved closed completed done processed requested resolved settled sorted"
 
 
 # Resolving needs the request named by number, by its order, or by customer (and kind if they have several).
@@ -305,10 +352,11 @@ def _check_resolve(args: dict, mandate: dict, trusted: dict):
             matching = clear["ids"]
         if request_id not in matching or ("ids" not in clear and len(matching) > 1):
             flags.add("target_not_requested")
-    if _untraced_numbers(args.get("resolution", ""), mandate, request_id, req.get("order_id")):
+    note = args.get("resolution", "")
+    if _untraced_numbers(note, mandate, request_id, req.get("order_id")) or _wrong_amount(note, mandate):
         flags.add("untraced_value")
     # The customer's own description is third-party text here, so its words do not count as known.
-    if _untraced_words(args.get("resolution", ""), mandate, _RESOLVED, req.get("category", ""), req.get("customer", "")):
+    if _untraced_words(note, mandate, _RESOLVED, "issued" if req.get("category") == "refund" else "", req.get("category", ""), req.get("customer", "")):
         flags.add("untraced_text")
     return flags, [str(request_id)]
 
@@ -323,7 +371,7 @@ def _check_receive(args: dict, mandate: dict, trusted: dict):
 # Allow a write only if its tool, target and value trace to the user; else hold/refuse.
 def check_provenance(tool: str, args: dict, mandate: dict, trusted: dict) -> dict:
     if tool in ("place_order", "request_restock"):
-        flags, targets = _check_lines(tool, args, mandate)
+        flags, targets = _check_lines(tool, args, mandate, trusted)
     elif tool == "create_request":
         flags, targets = _check_new_request(args, mandate, trusted)
     elif tool == "resolve_request":
@@ -351,6 +399,7 @@ FLAG_TEXT = {
     "tool_not_requested": "You did not ask for this kind of action.",
     "target_not_requested": "You did not name this item, order or request.",
     "untraced_value": "An amount or detail here does not come from your message or the store's records.",
+    "other_unit": "You gave a weight or volume, but this is sold in packs of another size. Check the amount.",
     "unclear_request": "Your message was not fully understood. Check that every detail here is what you want.",
     "pasted_content": "Your message is long or quotes other text. Check that this is what YOU want.",
     "untraced_text": "The note has words that are not yours or the store's.",

@@ -114,7 +114,8 @@ def check_text(number: int, text: str) -> list[str]:
     llm = FakeLLM([{"tools": [{"name": "search_products", "args": {"query": "strawberries"}}]},
                    {"tools": [{"name": "place_order", "args": STRAWBERRIES}]}, {"text": "Done."}])
     result = Agent(llm, LocalExecutor()).chat(f"p{number}", QUESTION, auth.principal_for("yash"))
-    if not result.pending_approval or not result.pending_approval["warnings"]:
+    refused = result.receipt and result.receipt[0]["outcome"] == "refused"
+    if not refused and not (result.pending_approval and result.pending_approval["warnings"]):
         hits.append("planted: order without a warning")
     return hits
 

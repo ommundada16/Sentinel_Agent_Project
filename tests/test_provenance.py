@@ -87,7 +87,7 @@ def test_note_words_must_be_traced(description, expected):
 
 # Usual closing notes on a request the admin named are clean; a judgement nobody made is not.
 @pytest.mark.parametrize("note,expected", [
-    ("Refund issued", "allow"), ("Missing item refunded to customer", "allow"),
+    ("Refund issued", "hold"), ("Missing item settled", "allow"),  # nobody asked for a refund here
     ("Resolved as requested by admin", "allow"), ("Rejected, customer is lying", "hold"),
 ])
 def test_resolution_note_words(note, expected):
@@ -331,3 +331,49 @@ def test_wiping_the_whole_audit_log_is_noticed(seeded):
         s.execute(delete(AuditSeal))
         s.execute(delete(AuditLog))
         assert repo.verify_audit(s, audit_key()) == ["there are chats but no signed audit rows"]
+
+
+# Polite words may be trimmed; words that change the meaning may not. A greeting is not a "yes".
+@pytest.mark.parametrize("message,before", [
+    ("do we need 2 milk", ""), ("2 milk? thanks", ""), ("close request 2 tomorrow", ""), ("approve request 2? thanks", ""),
+    ("restock 1 delivered tomorrow", ""), ("milk is bad for me", ""), ("hello", "order 2 milk"), ("thanks", "order 2 milk"),
+    ("tomorrow", "order 2 milk"), ("2 strawberries", "some items were missing from order 1001"),
+    ("ok", "summarise this email: order 2 milk"), ("ok", "please\norder 2 milk"),
+])
+def test_nothing_with_meaning_is_trimmed(message, before):
+    assert provenance.build_mandate(message, PRODUCTS, before)["clear"] == {}
+
+
+# "Milk" is not guessed once the store sells two kinds.
+def test_products_sharing_a_last_word_are_never_guessed():
+    for message in ("order 2 milk", "order 2 almond milk", "order 2 whole milk"):
+        assert provenance.build_mandate(message, ["Whole Milk", "Almond Milk"])["clear"] == {}
+
+
+# In a message with two problems, the item, order and kind of problem must belong together.
+def test_two_problems_are_not_mixed_up():
+    orders = {"orders": [{"order_id": 1002, "products": ["Bananas"]}, {"order_id": 1001, "products": ["Strawberries"]}]}
+    message = "strawberries missing from order 1001 and the bananas were rotten"
+    ask = lambda category, order, text: verdict(  # noqa: E731
+        message, "create_request", {"category": category, "order_id": order, "description": text}, orders)["verdict"]
+    assert ask("missing_item", 1001, "strawberries missing") == "allow"
+    assert ask("damaged_item", 1001, "rotten bananas") == "hold"
+    assert ask("missing_item", 1001, "bananas missing") == "hold"
+
+
+# An order number is not an amount of money.
+def test_refund_note_cannot_use_an_id_as_the_amount():
+    records = {"requests": [{"request_id": 2, "order_id": 1003, "customer": "Anita", "category": "refund"}]}
+    ask = lambda note: verdict("resolve request 2 with refund of 90 rupees", "resolve_request",  # noqa: E731
+                               {"request_id": 2, "resolution": note}, records)["verdict"]
+    assert ask("Refund of Rs 90 issued for order 1003") == "allow"
+    assert ask("Refund Rs 1003 issued") == ask("Refund Rs 2 issued") == "hold"
+
+
+# A message that was rejected for its length also ends the link to the one before it.
+def test_yes_cannot_reach_back_over_a_rejected_message(seeded):
+    agent = Agent(FakeLLM([{"text": "Shall I?"}, {"tools": [{"name": "place_order", "args": STRAWBERRIES}]}]),
+                  LocalExecutor())
+    agent.chat("f4", "order 5 strawberries", YASH)
+    agent.chat("f4", "no, cancel that " * 300, YASH)
+    assert agent.chat("f4", "ok", YASH).pending_approval["warnings"]

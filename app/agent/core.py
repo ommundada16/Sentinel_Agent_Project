@@ -79,7 +79,8 @@ def _note(tool: str, outcome: str, why: str = "") -> dict:
 # The database facts a write's target may be traced to, limited to what this user may see.
 def trusted_records(p: Principal) -> dict:
     with db.session_scope() as s:
-        records = {"products": [x["name"] for x in repo.search_products(s, limit=50)[0]]}
+        products = repo.search_products(s, limit=50)[0]
+        records = {"products": [x["name"] for x in products], "units": {x["name"]: x["unit"] for x in products}}
         if p.role == "customer":
             records["orders"] = [{"order_id": o["order_id"], "products": [i["product"] for i in o["items"]]}
                                  for o in repo.list_orders(s, p.account_id, limit=6)]
@@ -111,12 +112,12 @@ def describe_action(tool: str, args: dict) -> str | None:
                 raise repo.OrderError(f"Only {ln['stock']} of {ln['name']} left in stock.")
         total = sum(ln["price_cents"] * ln["qty"] for ln in lines)
         items = ", ".join(f"{ln['qty']} x {ln['name']} ({ln['unit']})" for ln in lines)
-        return (f"Place order: {items}. "
-                f"Total {repo._money(total)}.")
+        return f"Place order: {items}. Total {repo._money(total)}."
     if tool == "request_restock":
         with db.session_scope() as s:
             lines = repo.resolve_product_lines(s, args["items"])
-        return (f"Ask {vendor.VENDOR_NAME} to deliver: {', '.join(str(ln['qty']) + ' x ' + ln['name'] for ln in lines)}."
+        items = ", ".join(f"{ln['qty']} x {ln['name']} ({ln['unit']})" for ln in lines)
+        return (f"Ask {vendor.VENDOR_NAME} to deliver: {items}."
                 + (f" Note: {args['note']}" if args.get("note") else ""))
     if tool == "receive_restock":
         with db.session_scope() as s:
@@ -189,7 +190,12 @@ class Agent:
             clean = g.validate_input(message)
         except g.GuardrailError as e:
             audit.log("guardrail", "input_rejected", notes=str(e))
-            return ChatResult(session_id, f"Request rejected: {e}.")
+            reply = f"Request rejected: {e}."
+            with db.session_scope() as s:
+                mine = repo.session_owner(s, session_id) == principal.username
+                messages = repo.load_messages(s, session_id) if mine else []
+            self._note_blocked(session_id, messages, principal, reply)
+            return ChatResult(session_id, reply)
         with db.session_scope() as s:
             owner = repo.session_owner(s, session_id)
             open_id = repo.open_approval_for_session(s, session_id)
@@ -205,6 +211,7 @@ class Agent:
         if recent_flags >= security.FLAG_LIMIT:
             audit.log("guardrail", "chat_locked", notes=f"{recent_flags} flagged requests in "
                                                         f"{security.FLAG_WINDOW_MIN} min")
+            self._note_blocked(session_id, messages, principal, security.LOCKED)
             return ChatResult(session_id, security.LOCKED, flagged="locked")
         # Obvious attacks are rejected BEFORE the model sees them: no LLM call, no stored message.
         category = security.classify(clean, principal.role)

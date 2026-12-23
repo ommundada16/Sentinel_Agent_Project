@@ -31,7 +31,7 @@ sees them**. Every action is schema-validated, role-checked in code and **audite
 | Retrieval (RAG) | Policy documents in 150-word chunks, hash or MiniLM embeddings, **hybrid** vector + keyword ranking | Answers policy questions with citations |
 | External services | `app/services`: vendor | Stand-in for the wholesaler's API; swap the function body for an HTTP call |
 | Auth | scrypt password hashes, HMAC-signed expiring tokens (8 h), login throttle | Identity comes from the login, never from the model |
-| Quality | **pytest** (178 tests), **ruff**, evals harness (33 frozen tasks), **GitHub Actions** CI against a Postgres service | Safety is a regression gate, not a promise |
+| Quality | **pytest** (211 tests), **ruff**, evals harness (33 frozen tasks), **GitHub Actions** CI against a Postgres service | Safety is a regression gate, not a promise |
 
 ## 1. System architecture
 
@@ -254,7 +254,7 @@ flowchart LR
         c2["search_store_policies"]
         c5["list_my_orders"]
         c6["get_order_status"]
-        c7["create_request"]
+        c7["create_request (Confirm)"]
         c8["list_my_requests"]
         c9["place_order (Confirm)"]
     end
@@ -284,7 +284,7 @@ flowchart LR
 | `search_store_policies` | yes | yes | | |
 | `get_order_status` | own orders only | status, ETA and raised requests only | | |
 | `list_my_orders` | yes | | | |
-| `create_request` | yes (own orders only) | | yes | no (the admin reviews it) |
+| `create_request` | yes (own orders only) | | yes | **yes** |
 | `list_my_requests` | yes | | | |
 | `place_order` | yes | | yes | **yes, by the customer** |
 | `list_open_requests` | | yes | | |
@@ -307,7 +307,7 @@ flowchart LR
 | Open requests | | request number, category, order number, issue, status, customer **first name** |
 | Email, phone, address, password hash | not through the chatbot at all | **never**: the admin repository functions do not select these columns |
 | Security alerts (blocked messages) | no | yes |
-| Audit log | own activity | everyone's |
+| Audit log | own activity | everyone's steps, without their message text |
 | Notifications | own | n/a |
 | Restock orders, vendor | no | yes |
 
@@ -334,7 +334,7 @@ human click makes it run.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Proposed: model calls a write tool (place_order, resolve_request, request_restock, receive_restock)
+    [*] --> Proposed: model calls a write tool (place_order, create_request, resolve_request, request_restock, receive_restock)
     Proposed --> Pending: schema ok, role ok, summary built from real data
     Proposed --> Rejected: unknown product, request not open, not enough stock
     Pending --> Approved: same user presses Confirm (decision = approve)
@@ -363,6 +363,8 @@ sequenceDiagram
     participant DB as Database
 
     C->>CB: "cancel order 1006 and refund me"
+    CB-->>C: Confirm card for the refund request
+    C->>CB: Confirm
     CB->>DB: create_request(refund, order 1006), checks the order is the customer's own
     A->>AB: "what requests do I have to resolve?"
     AB->>DB: list_open_requests (first name, issue, order number, status)
@@ -425,7 +427,7 @@ to the model and the validation), implemented in `app/mcp_server/tools.py` and e
 | `search_store_policies` | Answers policy questions (returns, refunds, delivery, freshness, substitutions, payments and privacy, support process, offers) with the source document | `query` | `doc_chunks` (vector + keyword) |
 | `list_my_orders` | The customer's own recent orders | `limit` | `orders` filtered by `actor_id` |
 | `get_order_status` | Status and ETA of one of the customer's own orders | `order_id` | `orders` filtered by `actor_id` |
-| `create_request` | Raises a support request: missing, damaged, late, wrong item, refund or other. Checks the order is the customer's own | `category`, `description`, `order_id` | writes `support_requests` |
+| `create_request` | Raises a support request after **Confirm**: missing, damaged, late, wrong item, refund or other. Checks the order is the customer's own | `category`, `description`, `order_id` | writes `support_requests` |
 | `list_my_requests` | The customer's own requests and their resolutions | `limit` | `support_requests` filtered by `actor_id` |
 | `place_order` | Orders products by name and quantity after the customer presses **Confirm**. Prices from the database, race-safe stock decrement | `items[{product, qty}]` | writes `orders`, `order_items`, `products` |
 
@@ -570,7 +572,7 @@ Prices are stored in paise (1/100 rupee) and shown as rupees. Demo accounts (pas
 | `GET /admin/alerts` | admin | Blocked (malicious) messages |
 | `POST /chat` | any login | The assistant; what it may do is decided by the role |
 | `GET /confirmations`, `POST /confirmations/{id}` | any login, own items only | Pending Confirm cards and the decision |
-| `GET /audit` | any login | Customers see their own activity, admins see everyone's |
+| `GET /audit` | any login | Customers see their own activity. Admins see everyone's steps, without other people's message text |
 
 ## 10. Audit log
 
@@ -624,7 +626,7 @@ Things to try: as **yash** ask "Where is my order?", "Do you deliver to 400050?"
 
 ## Test and evaluate
 ```bash
-pytest -q                     # 178 offline tests: FakeLLM + fake embeddings (TEST_DATABASE_URL=postgres... to use Postgres)
+pytest -q                     # 211 offline tests: FakeLLM + fake embeddings (TEST_DATABASE_URL=postgres... to use Postgres)
 python -m evals.run_evals     # 33 frozen tasks. Non-zero exit = regression
 ruff check .
 ```
@@ -655,7 +657,7 @@ app/
   static/app.js         web UI logic
 alembic/                migrations
 evals/                  frozen tasks and the scoring harness
-tests/                  178 tests
+tests/                  211 tests
 DECISIONS.md            every design decision, the alternative, and why
 ```
 

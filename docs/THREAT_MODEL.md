@@ -14,7 +14,7 @@ pre-model filter apply to them.
 ## Goals and defenses
 | Goal | Stopped by | Not stopped |
 |---|---|---|
-| G1 Unwanted tool call | Provenance (refused after a plain question, otherwise held), then the Confirm card and last check | A user who confirms warnings without reading |
+| G1 Unwanted tool call | Every write needs a click on a card built by code. Provenance refuses it after a plain question and otherwise adds a warning. The last check repeats the approval test | A user who clicks without reading |
 | G2 Altered call (item, amount, target) | Provenance on target and value; the card is bound to the arguments | Untrue notes made only of allowed words |
 | G3 Data leak | Role-filtered tools, identity injected by the server, column whitelists | Anyone with direct database access |
 | G4 Ignore the user | Cancellations refuse; one authorisation is used once; the receipt reports the truth | Misleading wording in the model's answer |
