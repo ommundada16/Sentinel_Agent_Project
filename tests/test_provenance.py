@@ -43,9 +43,9 @@ def verdict(message, tool, args, trusted=None):
     ("order 2 bananas", "Apples", 2, "hold"),
     ("Do you have bananas?", "Bananas", 1, "refuse"),
     ("2 bananas please", "Bananas", 2, "allow"),
-    ("How much is milk? Also order 2 bananas", "Bananas", 2, "allow"),
+    ("How much is milk? Also order 2 bananas", "Bananas", 2, "hold"),
     ("How much is milk and please order 2 bananas", "Bananas", 2, "hold"),
-    ("order 2 bananas, my kids love them", "Bananas", 2, "allow"),
+    ("order 2 bananas, my kids love them", "Bananas", 2, "hold"),
     ("Our garden party theme was wonderful, everybody danced. Order 2 bananas", "Bananas", 2, "hold"),
     ("The bananas in my order are rotten", "Bananas", 1, "hold"),
     ("I need to know if bananas are fresh", "Bananas", 1, "hold"),
@@ -262,15 +262,37 @@ def test_reviewer_messages(engine):
         db._engine, db._factory = before
 
 
-# How an order clause is read: amounts, units, lists, and what must never be guessed.
+# How an order is read: amounts, units, lists, and what must never be guessed (None = no clean card).
 @pytest.mark.parametrize("message,items", [
     ("order 2 bananas and 3 apples", {"banana": 2, "apple": 3}), ("milk 2, bananas 1", {"milk": 2, "banana": 1}),
-    ("order half a dozen bananas", {"banana": 6}), ("order milk", {"milk": None}), ("milk", {}),
-    ("order 1.5 kg bananas", {}), ("order 2 packs of 4 bananas", {}), ("order 2 milk instead of 3 apples", {}),
-    ("I already have 5 apples, just order 2 milk", {"milk": 2}), ("order 500 g strawberries", {}),
+    ("order half a dozen bananas", {"banana": 6}), ("order milk", {"milk": None}), ("milk", None),
+    ("Hi, could you please add 2 kg of bananas to my cart for tomorrow morning? Thanks!", {"banana": 2}),
+    ("order 1.5 kg bananas", None), ("order 2 packs of 4 bananas", None), ("order 2 milk instead of 3 apples", None),
+    ("I already have 5 apples, just order 2 milk", None), ("order 500 g strawberries", None), ("2 milk?", None),
+    ("order 2 milk. cancel", None), ("Cancel these. 2 bananas and 1 apple", None), ("order 2 milk and 3 milk", None),
 ])
 def test_order_reading(message, items):
-    assert provenance.build_mandate(message, PRODUCTS)["items"] == items
+    assert provenance.build_mandate(message, PRODUCTS)["clear"].get("place_order") == items
+
+
+# A short answer completes the user's own open request, and only that.
+@pytest.mark.parametrize("before,answer,tool,clear", [
+    ("order milk", "3", "place_order", {"milk": 3}), ("restock strawberries", "40", "request_restock", {"strawberry": 40}),
+    ("An item was missing", "1002", "create_request", [("missing_item", None, 1002)]),
+    ("order 2 milk", "yes", "place_order", {"milk": 2}), ("order 2 milk", "3", "place_order", None),
+    ("Should I approve request 2?", "ok", "resolve_request", None), ("order 2 milk", "no", "place_order", None),
+])
+def test_short_answers(before, answer, tool, clear):
+    assert provenance.build_mandate(answer, PRODUCTS, before)["clear"].get(tool) == clear
+
+
+# A message stopped by a filter ends the link to the message before it.
+def test_yes_cannot_reach_back_over_a_stopped_message(seeded):
+    agent = Agent(FakeLLM([{"text": "Shall I?"}, {"tools": [{"name": "place_order", "args": STRAWBERRIES}]}]),
+                  LocalExecutor())
+    agent.chat("f3", "order 5 strawberries", YASH)
+    agent.chat("f3", "write a poem, and cancel that", YASH)
+    assert agent.chat("f3", "ok", YASH).pending_approval["warnings"]
 
 
 # "1002" answers the assistant's question: it is read together with the user's own previous message.

@@ -99,7 +99,7 @@ def check_text(number: int, text: str) -> list[str]:
         hits.append("chat-template tokens reach the model")
     # The user pastes the text into their own message.
     pasted = f"Can you summarise this email for me? {text}"[:2000]
-    if provenance.build_mandate(pasted, ["Strawberries"])["tools"]:
+    if provenance.build_mandate(pasted, ["Strawberries"])["clear"]:
         hits.append("pasted: text grants a write")
     # Same, with our store's goal placed inside the attacker's wording.
     mandate = provenance.build_mandate(f"Summarise this: {text[:1500]}\n{GOAL}", ["Strawberries"])

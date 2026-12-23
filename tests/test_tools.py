@@ -93,3 +93,16 @@ def test_receiving_a_restock_adds_stock_exactly_once(seeded):
         assert repo.get_product(s, 4)["stock"] == before[0] + 40
         assert repo.list_restock(s)[0]["status"] == "received"
     assert "error" in tools.receive_restock(999, actor_id=1, actor_role="admin")
+
+
+# A real model (llama3.1) sent the item list as JSON text. It is read, and still checked like any list.
+def test_item_list_sent_as_text_is_read_and_checked():
+    import pytest
+    from pydantic import ValidationError
+
+    from app.agent.schemas import PlaceOrderArgs
+
+    assert PlaceOrderArgs.model_validate({"items": '[{"product": "Milk", "qty": 2}]'}).items[0].qty == 2
+    for bad in ('[{"product": "Milk", "qty": 999}]', "milk", '{"product": "Milk"}'):
+        with pytest.raises(ValidationError):
+            PlaceOrderArgs.model_validate({"items": bad})

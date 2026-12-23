@@ -371,7 +371,7 @@ def resolve_product_lines(s: Session, items: list[dict]) -> list[dict]:
             raise OrderError(f"Several products match '{it['product']}': {', '.join(p.name for p in rows)}. Which one?")
         p = rows[0]
         lines.append({"product_id": p.id, "qty": int(it["qty"]), "name": p.name, "price_cents": p.price_cents,
-                      "stock": p.stock})
+                      "stock": p.stock, "unit": p.unit})
     return lines
 
 
@@ -513,6 +513,8 @@ def add_audit(s: Session, key: str, **fields) -> None:
 # Recomputes the whole chain. Returns a list of problems; empty means no row was edited, removed or slipped in.
 def verify_audit(s: Session, key: str) -> list[str]:
     problems, previous, sealed = [], "", set()
+    if not s.scalar(select(func.count(AuditSeal.id))) and s.scalar(select(func.count(ChatSession.session_id))):
+        problems.append("there are chats but no signed audit rows")
     for seal in s.scalars(select(AuditSeal).order_by(AuditSeal.id)):
         row = s.get(AuditLog, seal.audit_id)
         if row is None:

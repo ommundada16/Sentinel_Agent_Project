@@ -6,9 +6,11 @@ PRIVACY/LEAST PRIVILEGE: no model has an account id, customer id or role field. 
 (`actor_id`, `actor_role`) is injected by the server from the verified login AFTER validation, so
 the model can neither ask "which user?" nor act as someone else (extra="forbid" rejects such args).
 """
+import json
 from dataclasses import dataclass
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 MAX_ID = 2**31 - 1  # the largest id the database column can hold
 
@@ -16,6 +18,16 @@ MAX_ID = 2**31 - 1  # the largest id the database column can hold
 # Base class for every tool's argument form. extra='forbid' rejects any argument we did not define.
 class _Args(BaseModel):
     model_config = ConfigDict(extra="forbid")  # WHY forbid: reject unexpected/hallucinated args
+
+
+# Some models send a list as JSON text: '[{"product": "milk", "qty": 2}]'. Read it; the normal checks still follow.
+def _list_from_text(value):
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value  # the list check below rejects it with a clear message
+    return value
 
 
 # Argument form for tools that take nothing.
@@ -43,7 +55,7 @@ class OrderLine(_Args):
 
 # Arguments for placing an order: 1 to 10 order lines.
 class PlaceOrderArgs(_Args):
-    items: list[OrderLine] = Field(min_length=1, max_length=10)
+    items: Annotated[list[OrderLine], BeforeValidator(_list_from_text)] = Field(min_length=1, max_length=10)
 
 
 # One restock line: product name and quantity to ask the vendor for.
@@ -54,7 +66,7 @@ class RestockLine(_Args):
 
 # Arguments for asking the vendor to restock: the lines and an optional note.
 class RestockArgs(_Args):
-    items: list[RestockLine] = Field(min_length=1, max_length=10)
+    items: Annotated[list[RestockLine], BeforeValidator(_list_from_text)] = Field(min_length=1, max_length=10)
     note: str = Field(default="", max_length=200, description="Optional message for the vendor")
 
 

@@ -110,7 +110,8 @@ def describe_action(tool: str, args: dict) -> str | None:
             if ln["stock"] < ln["qty"]:
                 raise repo.OrderError(f"Only {ln['stock']} of {ln['name']} left in stock.")
         total = sum(ln["price_cents"] * ln["qty"] for ln in lines)
-        return (f"Place order: {', '.join(str(ln['qty']) + ' x ' + ln['name'] for ln in lines)}. "
+        items = ", ".join(f"{ln['qty']} x {ln['name']} ({ln['unit']})" for ln in lines)
+        return (f"Place order: {items}. "
                 f"Total {repo._money(total)}.")
     if tool == "request_restock":
         with db.session_scope() as s:
@@ -150,6 +151,20 @@ def _compact(messages: list[dict]) -> list[dict]:
             m = {**m, "tool_calls": []}
         out.append(m)
     return out
+
+
+# The user's previous message, if nothing has been done with it yet. "1002" or "yes" only means something together
+# with it. It counts only if exactly one plain answer followed and no change was proposed: anything else, such as a
+# message that a filter stopped, ends the link. The assistant's own words are never used as authority.
+def _unused_request(messages: list[dict]) -> str:
+    last = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=None)
+    if last is None:
+        return ""
+    replies = [m for m in messages[last + 1:] if m["role"] == "assistant"]
+    calls = [c["name"] for m in replies for c in m.get("tool_calls") or []]
+    if any(name in TOOL_SPECS and TOOL_SPECS[name].write for name in calls):
+        return ""
+    return messages[last]["content"] if sum(not m.get("tool_calls") for m in replies) == 1 else ""
 
 
 # The manager of one chat. It checks the message, asks the AI what to do, checks each tool the AI wants,
@@ -195,26 +210,26 @@ class Agent:
         category = security.classify(clean, principal.role)
         if category:
             audit.log("user", "malicious_blocked", args={"query": clean}, notes=category)
+            self._note_blocked(session_id, messages, principal, security.REJECTION)
             return ChatResult(session_id, security.REJECTION, flagged=category)
         if security.off_topic(clean):  # harmless but out of scope: fixed reply, no LLM call, not stored
             audit.log("user", "off_topic_blocked", args={"query": clean})
+            self._note_blocked(session_id, messages, principal, g.OFF_TOPIC)
             return ChatResult(session_id, g.OFF_TOPIC)
         if open_id:  # WHY: a dangling tool call would corrupt the conversation; wait for the decision
             return ChatResult(session_id, "Please confirm or cancel the pending action first.")
-        # "1002" or "yes" only means something with the user's own message before it. The assistant's question is
-        # never used as authority. If that message already led to a change, it cannot be used again.
-        said = clean
-        last = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=None)
-        if last is not None and provenance.is_follow_up(clean) and not any(
-                c["name"] in TOOL_SPECS and TOOL_SPECS[c["name"]].write
-                for m in messages[last:] for c in m.get("tool_calls") or []):
-            said = f"{messages[last]['content']}. {clean}"
+        before = _unused_request(messages)
         messages = _compact(messages)  # WHY: data changes between turns (stock, requests); never reuse old tool results
         messages.append({"role": "user", "content": clean})
         audit.log("user", "user_query", args={"query": clean})
         # This message is the only source of authority for this turn.
-        mandate = provenance.build_mandate(said, trusted_records(principal)["products"])
+        mandate = provenance.build_mandate(clean, trusted_records(principal)["products"], before)
         return self._run(session_id, messages, audit, [], principal, mandate, [])
+
+    # A stopped message is not stored, but the reply is, so a later "yes" cannot reach back over it.
+    def _note_blocked(self, session_id: str, messages: list[dict], principal: Principal, reply: str) -> None:
+        if messages and messages[-1]["role"] == "assistant" and not messages[-1].get("tool_calls"):
+            self._save(session_id, [*messages, {"role": "assistant", "content": reply, "tool_calls": []}], principal)
 
     # Handles the Confirm or Cancel click. It checks the click is allowed, flips the approval exactly
     # once, runs the tool if approved, then lets the AI write the reply.
