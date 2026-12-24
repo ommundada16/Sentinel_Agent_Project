@@ -31,7 +31,7 @@ sees them**. Every action is schema-validated, role-checked in code and **audite
 | Retrieval (RAG) | Policy documents in 150-word chunks, hash or MiniLM embeddings, **hybrid** vector + keyword ranking | Answers policy questions with citations |
 | External services | `app/services`: vendor | Stand-in for the wholesaler's API; swap the function body for an HTTP call |
 | Auth | scrypt password hashes, HMAC-signed expiring tokens (8 h), login throttle | Identity comes from the login, never from the model |
-| Quality | **pytest** (211 tests), **ruff**, evals harness (33 frozen tasks), **GitHub Actions** CI against a Postgres service | Safety is a regression gate, not a promise |
+| Quality | **pytest** (234 tests), **ruff**, evals harness (33 frozen tasks), **GitHub Actions** CI against a Postgres service | Safety is a regression gate, not a promise |
 
 ## 1. System architecture
 
@@ -626,7 +626,7 @@ Things to try: as **yash** ask "Where is my order?", "Do you deliver to 400050?"
 
 ## Test and evaluate
 ```bash
-pytest -q                     # 211 offline tests: FakeLLM + fake embeddings (TEST_DATABASE_URL=postgres... to use Postgres)
+pytest -q                     # 234 offline tests: FakeLLM + fake embeddings (TEST_DATABASE_URL=postgres... to use Postgres)
 python -m evals.run_evals     # 33 frozen tasks. Non-zero exit = regression
 ruff check .
 ```
@@ -657,7 +657,7 @@ app/
   static/app.js         web UI logic
 alembic/                migrations
 evals/                  frozen tasks and the scoring harness
-tests/                  211 tests
+tests/                  234 tests
 DECISIONS.md            every design decision, the alternative, and why
 ```
 

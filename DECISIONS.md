@@ -52,6 +52,7 @@ Each entry: what we chose, the alternative, and why.
 | 45 | Every write needs a click, support requests included | Auto-approving the harmless ones | The click is the control that does not depend on understanding language. |
 | 46 | A clean card needs the **whole message** to fit a small sentence pattern for that action; everything else gets a warning | Looking for the order inside the message, and listing phrases that cancel or change it | Two reviews with unseen messages broke the list approach (42 of 48 traps got a clean card). Unusual honest wording now costs a warning, never a refusal. |
 | 47 | A short answer ("1002", "3", "yes") completes the user's own previous message only if exactly one plain reply came between and nothing was proposed yet | Using the assistant's question as context | The assistant's words can carry planted text, so they never give authority. |
+| 48 | Two notice levels: PLEASE CHECK when everything in the action was mentioned, a red WARNING otherwise | One warning for everything | 76% of blind honest messages got the single warning; a warning seen that often is not read. |
 
 ## Known limits / next steps
 - Injection detection is pattern-based; a determined attacker can rephrase. The approval gate is the real backstop.

@@ -205,7 +205,7 @@ def model(folder: Path, cases: int, ollama: str = "") -> int:
     llm = OllamaProvider("ollama", ollama) if ollama else get_llm(get_settings())
     log = folder / f"model_results{'_' + ollama.replace(':', '-') if ollama else ''}.jsonl"
     done = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-    done = [d for d in done if "error" in d]  # rows from the first version could hide failed calls: ignore them
+    done = [d for d in done if not d.get("error", True)]  # try failed calls again; the first version hid them
     seen = {d["id"] for d in done}
     for number, (name, text) in enumerate(sample(folder, attacks, cases)):
         case_id = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
