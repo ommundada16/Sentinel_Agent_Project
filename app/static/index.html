@@ -4,55 +4,97 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>FreshCart</title>
+    <link rel="preload" href="/static/fonts/hanken-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/static/style.css" />
   </head>
   <body>
+    <!-- The leaf ornament, drawn once and reused above the headings -->
+    <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+      <symbol id="sprig" viewBox="0 0 180 34">
+        <g id="half" fill="currentColor">
+          <path d="M88 31C66 31 40 30 6 31v-1.600c32-.6 58-.4 78-1.800z" />
+          <path d="M80 27C70 26 64 19 65 8c9 2 15 9 15 19z" />
+          <path d="M62 27c-9 0-16-5-18-14 9 0 16 5 18 14z" />
+          <path d="M44 28c-8 1-15-2-19-9 8-1 15 2 19 9z" />
+          <circle cx="86" cy="13" r="3" />
+        </g>
+        <use href="#half" transform="translate(180 0) scale(-1 1)" />
+      </symbol>
+    </svg>
+
     <!-- Sign-in screen -->
-    <div id="login">
-      <h1>FreshCart</h1>
-      <p class="sub">Fresh groceries, delivered. Sign in to continue.</p>
+    <div id="login" class="glow">
+      <img class="float f1" src="/static/img/bananas.webp" alt="" />
+      <img class="float f2" src="/static/img/tomatoes.webp" alt="" />
+      <img class="float f3" src="/static/img/croissants.webp" alt="" />
+      <img class="float f4" src="/static/img/strawberries.webp" alt="" />
 
-      <form id="lf">
-        <input id="lu" placeholder="Username" autocomplete="username" />
-        <input id="lp" type="password" placeholder="Password" autocomplete="current-password" />
-        <div id="err"></div>
-        <button>Sign in</button>
-      </form>
+      <div class="brand">freshcart</div>
+      <svg class="sprig"><use href="#sprig" /></svg>
+      <p class="eyebrow">Your neighbourhood grocery store</p>
+      <h1>Fresh food for every kitchen</h1>
+      <p class="lead">Shop the shelves, or just tell the assistant what you need.</p>
 
-      <div class="acct">
-        <span class="sub">Demo accounts (password: demo1234)</span>
-        <button class="ghost" data-u="yash">Customer: Yash Mehta</button>
-        <button class="ghost" data-u="anita">Customer: Anita Desai</button>
-        <button class="ghost" data-u="admin">Store admin: Sam Carter</button>
+      <div class="signin">
+        <form id="lf">
+          <label>Username <input id="lu" autocomplete="username" required /></label>
+          <label>Password <input id="lp" type="password" autocomplete="current-password" required /></label>
+          <div id="err" role="alert"></div>
+          <button>Sign in</button>
+        </form>
+
+        <div class="acct">
+          <span class="sub">Or try a demo account (password: demo1234)</span>
+          <button class="ghost" data-u="yash"><b>Yash Mehta</b><span class="sub">Customer</span></button>
+          <button class="ghost" data-u="anita"><b>Anita Desai</b><span class="sub">Customer</span></button>
+          <button class="ghost" data-u="admin"><b>Sam Carter</b><span class="sub">Store admin</span></button>
+        </div>
       </div>
     </div>
 
     <!-- Main app (shown after sign-in) -->
     <div id="app" class="hide">
-      <header>
-        <h1>FreshCart</h1>
-        <span class="sub" id="tag"></span>
-        <span class="grow"></span>
-        <span class="who" id="who"></span>
-        <button class="ghost" id="out">Sign out</button>
+      <div class="notice"><i>✦</i> The assistant changes nothing until you press Confirm <i>✦</i></div>
+      <header id="top">
+        <div class="bar">
+          <div class="brand">freshcart</div>
+          <nav id="nav" aria-label="Main"></nav>
+          <span class="who" id="who"></span>
+          <button class="light" id="cartbtn">Cart</button>
+          <button id="out">Sign out</button>
+        </div>
       </header>
+
+      <div class="glow hero" id="hero"></div>
 
       <main>
         <!-- Left column: shop / orders / admin console, filled in by app.js -->
         <div class="stack" id="left"></div>
 
         <!-- Right column: the assistant chat -->
-        <section>
-          <h2>Assistant</h2>
-          <div id="log"></div>
+        <aside id="chat">
+          <div class="chathead">
+            <span class="spark" aria-hidden="true">✦</span>
+            <div><h2>Assistant</h2><span class="sub" id="tag"></span></div>
+          </div>
+          <div id="log" role="log" aria-live="polite"></div>
+          <div class="chips" id="chips"></div>
           <form class="chat" id="f">
-            <input id="q" placeholder="Ask the assistant..." autocomplete="off" />
+            <input id="q" placeholder="Ask, order or report a problem" aria-label="Message to the assistant" autocomplete="off" />
             <button>Send</button>
           </form>
-          <div class="chips" id="chips"></div>
-        </section>
+        </aside>
       </main>
+
+      <footer>
+        <span class="brand">freshcart</span>
+        <a class="sub" href="/static/credits.txt" target="_blank" rel="noopener">Photo and font credits</a>
+      </footer>
+      <a class="fab" href="#chat">Ask the assistant</a>
     </div>
+
+    <!-- Cart, slides in from the right -->
+    <dialog id="cartbox" aria-label="Cart"></dialog>
 
     <script src="/static/app.js"></script>
   </body>

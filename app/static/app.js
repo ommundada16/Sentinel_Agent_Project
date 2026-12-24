@@ -1,5 +1,5 @@
 // FreshCart web UI. Plain JavaScript, no build step.
-// Sections: helpers | state | api | login | chat | customer views | admin view | startup
+// Sections: helpers | state | api | login | chat | header | customer views | shop and cart | admin view | startup
 
 // ---------- helpers ----------
 // Short name for 'find one element on the page by its CSS selector'.
@@ -18,8 +18,16 @@ const nice = (s) => String(s || "").replace(/_/g, " ");
 const shortTime = (iso) => iso.slice(0, 16).replace("T", " ");
 // Formats paise as rupees, e.g. 6000 becomes ₹60.00.
 const rupees = (cents) => "₹" + (cents / 100).toFixed(2);
-// Builds the text '2 x Bananas, 1 x Tomatoes' from a list of items (escaped for safety).
-const itemList = (items) => items.map((i) => esc(i.qty + " x " + i.product)).join(", ");
+// Builds a small product photo, or an empty box if the product has none. Photos are only for looks here.
+const thumb = (url) => `<span class="thumbbox">${url ? `<img class="thumb" alt="" src="${esc(url)}">` : ""}</span>`;
+// Builds the list '[photo] 2 x Bananas' for an order (escaped for safety).
+const itemList = (items) =>
+  `<div class="items">${items
+    .map((i) => {
+      const photo = prods.find((p) => p.name === i.product)?.image_url;
+      return `<span class="item">${photo ? thumb(photo) : ""}${esc(i.qty + " x " + i.product)}</span>`;
+    })
+    .join("")}</div>`;
 // Builds the grey 'nothing here' message.
 const emptyNote = (text) => `<p class="empty">${text}</p>`;
 
@@ -31,6 +39,8 @@ let tab = "shop"; // current customer tab
 let cart = {}; // product id -> quantity
 let prods = []; // products currently loaded in the shop
 let unread = 0; // unread notifications
+let search = ""; // what is typed in the shop's search box
+let category = ""; // chosen shop category, empty = all
 sessionStorage.setItem("sid", sid);
 
 const EXAMPLES = {
@@ -104,6 +114,7 @@ function logout() {
   $("#app").classList.add("hide");
   $("#login").classList.remove("hide");
   $("#lp").value = "";
+  $("#cartbox").close();
 }
 $("#out").onclick = logout;
 
@@ -112,10 +123,12 @@ $("#out").onclick = logout;
 function start(user) {
   me = user;
   tab = user.role === "admin" ? "requests" : "shop";
+  search = category = "";
   $("#login").classList.add("hide");
   $("#app").classList.remove("hide");
-  $("#who").textContent = user.display_name + " (" + user.role + ")";
-  $("#tag").textContent = user.role === "admin" ? "Store admin console" : "Online grocery store";
+  $("#cartbtn").classList.toggle("hide", user.role === "admin");
+  $("#who").textContent = user.display_name;
+  $("#tag").textContent = user.role === "admin" ? "Requests, stock and the vendor" : "Products, orders and problems";
 
   const firstName = user.display_name.split(" ")[0];
   $("#log").innerHTML = "";
@@ -159,20 +172,31 @@ $("#f").onsubmit = async (e) => {
   if (!question) return;
   $("#q").value = "";
   say("u", question);
-  const bubble = say("a", "...");
+  const bubble = say("a typing", "");
   try {
     handle(bubble, await api("/chat", { session_id: sid, message: question }));
   } catch (err) {
+    bubble.className = "m flag";
     bubble.textContent = err.message;
   }
 };
 
-// Show the assistant's reply; if it needs a confirmation, add Confirm / Cancel buttons.
 // Shows the assistant's reply. If the reply needs a confirmation, it adds Confirm and Cancel buttons;
 // clicking one calls /confirmations. After an order is placed it switches to My orders.
 function handle(bubble, reply) {
   bubble.className = "m " + (reply.flagged ? "flag" : "a");
   bubble.textContent = reply.answer;
+
+  // The server puts the warnings at the end of the text. Show them in their own box instead.
+  const card = reply.pending_approval;
+  if (card?.warnings.length) {
+    const notice = (card.mild ? "PLEASE CHECK: " : "WARNING: ") + card.warnings.join(" ");
+    if (reply.answer.endsWith(notice)) bubble.textContent = reply.answer.slice(0, -notice.length).trim();
+    const box = document.createElement("div");
+    box.className = "alertbox";
+    box.textContent = notice;
+    bubble.append(box);
+  }
 
   // The receipt is written by the server's code, so it is true even if the assistant's words are not.
   // A held action's reasons are already on the card.
@@ -183,27 +207,29 @@ function handle(bubble, reply) {
     : "Firewall: nothing was changed.";
   bubble.append(receipt);
 
-  if (reply.pending_approval) {
-    bubble.className = "m conf";
-    const approvalId = reply.pending_approval.id;
+  if (card) {
+    bubble.className = "m conf" + (card.mild ? "" : " warned");
+    const approvalId = card.id;
     const buttons = document.createElement("div");
     buttons.className = "row spaced";
     const ok = document.createElement("button");
     const no = document.createElement("button");
     // If the action has something the user never mentioned, Cancel comes first and confirming says what it means.
-    const warned = !reply.pending_approval.mild;
+    const warned = !card.mild;
     ok.textContent = warned ? "Yes, I asked for this" : "Confirm";
     no.textContent = "Cancel";
-    (warned ? ok : no).className = "no";
+    ok.className = warned ? "danger" : "";
+    no.className = warned ? "" : "ghost";
 
     const decide = async (decision) => {
       ok.disabled = no.disabled = true;
-      const next = say("a", "...");
+      const next = say("a typing", "");
       try {
         handle(next, await api("/confirmations/" + approvalId, { decision }));
         buttons.remove();
         render();
       } catch (err) {
+        next.className = "m flag";
         next.textContent = err.message;
       }
     };
@@ -232,10 +258,32 @@ setInterval(async () => {
   }
 }, 8000);
 
+// ---------- header and page title ----------
+// The header turns white once the page is scrolled, so the menu stays readable.
+addEventListener("scroll", () => $("#top").classList.toggle("solid", scrollY > 20), { passive: true });
+
+// Title and one line of help for each page. The shop gets the full welcome, the others a small heading.
+const TITLES = {
+  orders: ["My orders", "Follow a delivery or look back at what you bought."],
+  reqs: ["My requests", "Problems you reported and how they were solved."],
+  notes: ["Notifications", "News about your orders and requests."],
+  requests: ["Store console", "Everything that needs you today."],
+};
+function drawHero() {
+  const [title, help] = TITLES[tab] || ["Groceries for every kitchen", "Fill the cart, or just tell the assistant what you need."];
+  $("#hero").className = "glow hero" + (tab === "shop" ? "" : " small") + (me.role === "admin" ? " admin" : "");
+  $("#hero").innerHTML =
+    (tab === "shop"
+      ? '<svg class="sprig" aria-hidden="true"><use href="#sprig" /></svg><p class="eyebrow">Fresh today, at your door tomorrow</p>'
+      : "") + `<h1>${title}</h1><p class="lead">${help}</p>`;
+}
+
 // ---------- left column ----------
-// Redraws the left side for the current user (admin console or customer tabs).
+// Redraws the page for the current user (admin console or customer tabs).
 async function render() {
   const left = $("#left");
+  drawHero();
+  drawNav();
   try {
     if (me.role === "admin") await adminView(left);
     else await customerView(left);
@@ -247,6 +295,7 @@ async function render() {
 // ---------- customer: tabs ----------
 // The list of customer tabs, with the unread count on Notifications.
 function tabList() {
+  if (me.role === "admin") return [];
   const badge = unread && tab !== "notes" ? " (" + unread + ")" : "";
   return [
     ["shop", "Shop"],
@@ -256,19 +305,15 @@ function tabList() {
   ];
 }
 
-// Builds the tab buttons row, highlighting the current tab.
-function tabsHtml() {
-  const buttons = tabList()
-    .map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "on" : ""}">${label}</button>`)
+// Draws the menu in the header, highlighting the current tab, and makes its buttons switch tabs.
+function drawNav() {
+  $("#nav").innerHTML = tabList()
+    .map(([id, label]) => `<button data-tab="${id}" ${tab === id ? 'class="on" aria-current="page"' : ""}>${label}</button>`)
     .join("");
-  return `<div class="tabs">${buttons}</div>`;
-}
-
-// Makes the tab buttons switch tabs and redraw when clicked.
-function wireTabs(left) {
-  left.querySelectorAll("[data-tab]").forEach((b) => {
+  document.querySelectorAll("[data-tab]").forEach((b) => {
     b.onclick = () => {
       tab = b.dataset.tab;
+      scrollTo(0, 0);
       render();
     };
   });
@@ -277,14 +322,12 @@ function wireTabs(left) {
 // Loads what the current customer tab needs from the server and draws it. Opening Notifications also marks
 // them as read.
 async function customerView(left) {
-  const notes = await api("/notifications");
+  const [notes, shop] = await Promise.all([api("/notifications"), api("/products?limit=50")]);
   unread = notes.unread;
+  prods = shop.products;
 
   let body = "";
-  if (tab === "shop") {
-    prods = (await api("/products?limit=50")).products;
-    body = shopHtml();
-  }
+  if (tab === "shop") body = shopHtml();
   if (tab === "orders") body = ordersHtml(await api("/orders"));
   if (tab === "reqs") body = requestsHtml(await api("/requests"));
   if (tab === "notes") {
@@ -295,9 +338,18 @@ async function customerView(left) {
     }
   }
 
-  left.innerHTML = `<section>${tabsHtml()}${body}</section>`;
-  wireTabs(left);
+  left.innerHTML = `<section class="plain">${body}</section>`;
+  drawNav();
+  drawCart();
   if (tab === "shop") wireShop(left);
+}
+
+// Shows how far an order is. Cancelled and refunded orders have no steps, only their label.
+const STEPS = ["placed", "packed", "out_for_delivery", "delivered"];
+function stepsHtml(status) {
+  const now = STEPS.indexOf(status);
+  if (now < 0) return "";
+  return `<div class="steps">${STEPS.map((s, i) => `<span class="${i <= now ? "past" : ""}">${nice(s)}</span>`).join("")}</div>`;
 }
 
 // Builds the My orders list.
@@ -313,8 +365,9 @@ function ordersHtml(orders) {
           <span class="grow"></span>
           <b>${esc(o.total)}</b>
         </div>
-        <div class="sub">Placed ${esc(o.placed_on)} - ${esc(o.eta)}</div>
-        <div>${itemList(o.items)}</div>
+        <div class="sub">Placed ${esc(o.placed_on)}${o.eta.toLowerCase() === o.status ? "" : ". " + esc(o.eta)}</div>
+        ${itemList(o.items)}
+        ${stepsHtml(o.status)}
       </div>`,
     )
     .join("");
@@ -359,120 +412,155 @@ function notesHtml(items) {
 }
 
 // ---------- customer: shop and cart ----------
-// Builds one product tile: image, name, price, stock warning and an Add button.
+// The most of one product that can go in the cart: 20 per order, and never more than the stock.
+const most = (p) => Math.min(20, p.stock);
+
+// Builds the - 2 + control, used on product tiles and in the cart.
+const stepper = (p, n) => `
+  <span class="stepper">
+    <button data-rm="${p.id}" aria-label="One ${esc(p.name)} less">&minus;</button>
+    <b>${n}</b>
+    <button data-add="${p.id}" aria-label="One ${esc(p.name)} more" ${n >= most(p) ? "disabled" : ""}>+</button>
+  </span>`;
+
+// Builds one product tile: the whole photo, name, unit, price, stock warning and an Add button or stepper.
 function productCard(p) {
+  const n = cart[p.id] || 0;
   const stockNote =
     p.stock === 0
-      ? '<span class="out">Out of stock</span>'
+      ? '<span class="soldout">Out of stock</span>'
       : p.stock <= 10
         ? `<span class="low">Only ${p.stock} left</span>`
         : "";
   return `
-    <div class="prod">
-      <img loading="lazy" alt="${esc(p.name)}" src="${esc(p.image_url || "")}" onerror="this.style.visibility='hidden'">
-      <b>${esc(p.name)}</b>
-      <span class="sub">${esc(p.unit)}</span>
-      <span class="price">${esc(p.price)}</span>
-      ${stockNote}
-      <button class="sm" data-add="${p.id}" ${p.stock === 0 ? "disabled" : ""}>Add</button>
-    </div>`;
+    <article class="prod">
+      <div class="photo"><img loading="lazy" alt="${esc(p.name)}" src="${esc(p.image_url || "")}" onerror="this.style.visibility='hidden'"></div>
+      <div class="info">
+        <h3>${esc(p.name)}</h3>
+        <span class="sub">${esc(p.unit)}</span>
+        ${stockNote}
+        <span class="grow"></span>
+        <div class="buy">
+          <span class="price">${esc(p.price)}</span>
+          ${n ? stepper(p, n) : `<button class="sm" data-add="${p.id}" aria-label="Add ${esc(p.name)}" ${p.stock === 0 ? "disabled" : ""}>Add</button>`}
+        </div>
+      </div>
+    </article>`;
 }
 
-// Builds the cart: lines, total and the Place order button.
-function cartHtml(lines) {
-  if (!lines.length) return emptyNote("Your cart is empty.");
+// Builds the Shop tab: search box, category buttons and product grid.
+function shopHtml() {
+  const buttons = ["", ...new Set(prods.map((p) => p.category))]
+    .map((c) => `<button class="ghost ${c === category ? "on" : ""}" data-cat="${esc(c)}" aria-pressed="${c === category}">${esc(c || "All")}</button>`)
+    .join("");
+  const visible = prods.filter(
+    (p) => p.name.toLowerCase().includes(search.trim().toLowerCase()) && (!category || p.category === category),
+  );
+  return `
+    <div class="filters">
+      <input id="sq" type="search" placeholder="Search products" aria-label="Search products" value="${esc(search)}">
+      ${buttons}
+    </div>
+    ${visible.length ? `<div class="grid">${visible.map(productCard).join("")}</div>` : emptyNote("No product matches. Try another word or category.")}`;
+}
+
+// Redraws the shop in place. Whatever had the keyboard focus gets it back.
+function redrawShop() {
+  if (tab !== "shop") return;
+  const active = document.activeElement;
+  const { add, rm, cat } = active.dataset;
+  const id = add || rm;
+  const typing = active.id === "sq";
+  const inShop = $("#left").contains(active);
+  $("#left").querySelector("section").innerHTML = shopHtml();
+  wireShop($("#left"));
+  if (typing) {
+    $("#sq").focus();
+    $("#sq").setSelectionRange(search.length, search.length);
+  } else if (inShop && (id || cat !== undefined)) {
+    const same = id ? `[data-${add ? "add" : "rm"}="${id}"]:not(:disabled)` : `[data-cat="${cat}"]`;
+    ($("#left").querySelector(same) || $("#left").querySelector(`[data-add="${id}"]`))?.focus();
+  }
+}
+
+// Makes the search box, the category buttons and the cart buttons on the tiles work.
+function wireShop(left) {
+  $("#sq").oninput = (e) => {
+    search = e.target.value;
+    redrawShop();
+  };
+  left.querySelectorAll("[data-cat]").forEach((b) => {
+    b.onclick = () => {
+      category = b.dataset.cat;
+      redrawShop();
+    };
+  });
+  wireCartButtons(left);
+}
+
+// Makes every Add, + and - inside a part of the page change the cart.
+function wireCartButtons(root) {
+  const change = (id, by) => {
+    const p = prods.find((x) => x.id == id);
+    cart[id] = Math.min((cart[id] || 0) + by, most(p));
+    if (cart[id] <= 0) delete cart[id];
+    redrawShop();
+    drawCart();
+  };
+  root.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => change(b.dataset.add, 1)));
+  root.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => change(b.dataset.rm, -1)));
+}
+
+// Draws the cart panel (lines, total, Place order) and the number on the Cart button.
+function drawCart() {
+  const lines = Object.entries(cart)
+    .map(([id, n]) => ({ p: prods.find((x) => x.id == id), n }))
+    .filter((l) => l.p);
+  const count = lines.reduce((sum, l) => sum + l.n, 0);
+  $("#cartbtn").textContent = count ? "Cart (" + count + ")" : "Cart";
+
   const total = lines.reduce((sum, l) => sum + l.p.price_cents * l.n, 0);
   const rows = lines
     .map(
       (l) => `
-      <div class="row">
-        <span class="grow">${l.n} x ${esc(l.p.name)}</span>
-        <span>${rupees(l.p.price_cents * l.n)}</span>
-        <button class="ghost sm" data-rm="${l.p.id}">-</button>
+      <div class="line">
+        ${thumb(l.p.image_url)}
+        <div class="grow"><b>${esc(l.p.name)}</b><div class="sub">${rupees(l.p.price_cents * l.n)}</div></div>
+        ${stepper(l.p, l.n)}
       </div>`,
     )
     .join("");
-  return `${rows}
-    <div class="row spaced">
-      <b class="grow">Total ${rupees(total)}</b>
-      <button id="place">Place order</button>
-    </div>
-    <div id="oerr" class="sub"></div>`;
+  const box = $("#cartbox");
+  box.innerHTML = `
+    <div class="row"><h2 class="grow">Your cart</h2><button class="ghost sm" id="closecart">Close</button></div>
+    <div class="lines">${rows || emptyNote("Nothing here yet. Add something from the shop.")}</div>
+    ${lines.length ? `<div class="total"><span>Total</span><b>${rupees(total)}</b></div><button id="place">Place order</button>` : ""}
+    <div id="oerr" class="soldout" role="alert"></div>`;
+  $("#closecart").onclick = () => box.close();
+  wireCartButtons(box);
+  if (lines.length) $("#place").onclick = placeOrder;
 }
+$("#cartbtn").onclick = () => $("#cartbox").showModal();
+// A click on the dark area beside the panel closes it.
+$("#cartbox").onclick = (e) => {
+  if (e.target === $("#cartbox") && e.clientX < $("#cartbox").getBoundingClientRect().left) $("#cartbox").close();
+};
 
-// Builds the Shop tab: search box, category filter, product grid and cart. The two search values default
-// to what is typed now ($(...)?.value || '' = the value, or empty if the box doesn't exist yet).
-function shopHtml(query = $("#sq")?.value || "", category = $("#sc")?.value || "") {
-  const categories = [...new Set(prods.map((p) => p.category))];
-  const lines = Object.entries(cart)
-    .map(([id, n]) => ({ p: prods.find((x) => x.id == id), n }))
-    .filter((l) => l.p);
-  const visible = prods.filter(
-    (p) =>
-      (!query || p.name.toLowerCase().includes(query.toLowerCase())) &&
-      (!category || p.category === category),
-  );
-  const options = categories
-    .map((c) => `<option ${c === category ? "selected" : ""}>${esc(c)}</option>`)
-    .join("");
-
-  return `
-    <div class="row shop-filters">
-      <input id="sq" placeholder="Search products" value="${esc(query)}">
-      <select id="sc"><option value="">All</option>${options}</select>
-    </div>
-    <div class="grid">${visible.map(productCard).join("")}</div>
-    <div class="cart"><h2>Cart</h2>${cartHtml(lines)}</div>`;
-}
-
-// Makes the shop work: typing and filters redraw it, Add and - change the cart, and Place order sends the
-// cart to /orders.
-function wireShop(left) {
-  // Redraw the shop in place (keeps the search box focused while typing).
-  const redraw = () => {
-    left.querySelector("section").innerHTML = tabsHtml() + shopHtml();
-    wireTabs(left);
-    wireShop(left);
-    const search = $("#sq");
-    search.focus();
-    search.setSelectionRange(search.value.length, search.value.length);
-  };
-
-  $("#sq").oninput = redraw;
-  $("#sc").onchange = redraw;
-
-  left.querySelectorAll("[data-add]").forEach((b) => {
-    b.onclick = () => {
-      const id = b.dataset.add;
-      cart[id] = Math.min((cart[id] || 0) + 1, 20);
-      redraw();
-    };
-  });
-  left.querySelectorAll("[data-rm]").forEach((b) => {
-    b.onclick = () => {
-      const id = b.dataset.rm;
-      cart[id]--;
-      if (cart[id] <= 0) delete cart[id];
-      redraw();
-    };
-  });
-
-  const place = $("#place");
-  if (place) {
-    place.onclick = async () => {
-      place.disabled = true;
-      try {
-        const items = Object.entries(cart).map(([id, n]) => ({ product_id: +id, qty: n }));
-        const order = await api("/orders", { items });
-        cart = {};
-        tab = "orders";
-        say("a", "Order " + order.order_id + " placed. Total " + order.total + ". " + order.eta + ".");
-        render();
-      } catch (err) {
-        $("#oerr").textContent = err.message;
-        place.disabled = false;
-      }
-    };
+// Sends the cart to /orders, then shows My orders. An error stays visible in the cart.
+async function placeOrder() {
+  $("#place").disabled = true;
+  try {
+    const items = Object.entries(cart).map(([id, n]) => ({ product_id: +id, qty: n }));
+    const order = await api("/orders", { items });
+    cart = {};
+    tab = "orders";
+    $("#cartbox").close();
+    say("a", "Order " + order.order_id + " placed. Total " + order.total + ". " + order.eta + ".");
+    scrollTo(0, 0);
+    render();
+  } catch (err) {
+    $("#oerr").textContent = err.message;
+    if ($("#place")) $("#place").disabled = false;
   }
 }
 
@@ -491,14 +579,14 @@ function adminRequestsHtml(data) {
             </div>
             <div>${esc(r.issue)}</div>
             <div class="row spaced">
-              <input data-note="${r.request_id}" placeholder="Resolution note" value="Resolved by store admin">
+              <input data-note="${r.request_id}" aria-label="Resolution note for request ${r.request_id}" placeholder="Resolution note" value="Resolved by store admin">
               <button class="sm" data-res="${r.request_id}">Resolve</button>
             </div>
           </div>`,
         )
         .join("")
     : emptyNote("Nothing waiting. All caught up.");
-  return `<section><h2>Requests to resolve (${data.open_total})</h2>${list}</section>`;
+  return `<section><h2>Requests to resolve</h2>${list}</section>`;
 }
 
 // Builds the admin list of products running low.
@@ -530,7 +618,7 @@ function restockHtml(orders) {
               <span class="tag ${r.status === "received" ? "resolved" : "open"}">${esc(r.status)}</span>
               <span class="sub">${esc(r.vendor)} - ${esc(r.created)}</span>
             </div>
-            <div>${itemList(r.items)}</div>
+            ${itemList(r.items)}
             ${
               r.status === "sent"
                 ? `<div class="row spaced"><button class="sm" data-recv="${r.restock_id}">Mark received</button></div>`
@@ -540,7 +628,7 @@ function restockHtml(orders) {
         )
         .join("")
     : emptyNote('Nothing sent yet. Tell the assistant, for example "Order 40 strawberries and 30 croissants from the vendor".');
-  return `<section><h2>Restock orders sent to vendor (${orders.length})</h2>${list}</section>`;
+  return `<section><h2>Vendor restocks</h2>${list}</section>`;
 }
 
 // Builds the admin list of messages blocked as attacks.
@@ -561,19 +649,32 @@ function alertsHtml(alerts) {
         )
         .join("")
     : emptyNote("No flagged messages.");
-  return `<section><h2>Security alerts (${alerts.length})</h2>${list}</section>`;
+  return `<section><h2>Security alerts</h2>${list}</section>`;
+}
+
+// Builds the four numbers at the top of the admin page.
+function statsHtml(numbers) {
+  return `<div class="stats">${numbers.map(([n, label]) => `<div class="stat"><b>${n}</b><span class="sub">${label}</span></div>`).join("")}</div>`;
 }
 
 // Loads all four admin panels in parallel (Promise.all), draws them, and makes the Mark received and
 // Resolve buttons work.
 async function adminView(left) {
-  const [requests, lowStock, alerts, restock] = await Promise.all([
+  const [requests, lowStock, alerts, restock, shop] = await Promise.all([
     api("/admin/requests"),
     api("/admin/low-stock"),
     api("/admin/alerts"),
     api("/admin/restock"),
+    api("/products?limit=50"),
   ]);
+  prods = shop.products; // for the photos
   left.innerHTML =
+    statsHtml([
+      [requests.open_total, "open requests"],
+      [lowStock.length, "low on stock"],
+      [restock.filter((r) => r.status === "sent").length, "restocks on the way"],
+      [alerts.length, "security alerts"],
+    ]) +
     adminRequestsHtml(requests) + lowStockHtml(lowStock) + restockHtml(restock) + alertsHtml(alerts);
 
   left.querySelectorAll("[data-recv]").forEach((b) => {
@@ -585,7 +686,7 @@ async function adminView(left) {
         render();
       } catch (err) {
         b.disabled = false;
-        alert(err.message);
+        say("flag", err.message);
       }
     };
   });
@@ -601,7 +702,7 @@ async function adminView(left) {
         render();
       } catch (err) {
         b.disabled = false;
-        alert(err.message);
+        say("flag", err.message);
       }
     };
   });

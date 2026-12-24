@@ -34,16 +34,8 @@ PRODUCTS = [
     (16, "Croissants", "Bakery", 20000, "4 pack", 8, "Butter croissants"),
 ]
 
-IMAGES = {
-    1: "https://commons.wikimedia.org/wiki/Special:FilePath/Banana-Single.jpg?width=300",
-    2: "https://commons.wikimedia.org/wiki/Special:FilePath/Red_Apple.jpg?width=300",
-    4: "https://commons.wikimedia.org/wiki/Special:FilePath/Strawberries.jpg?width=300",
-    5: "https://commons.wikimedia.org/wiki/Special:FilePath/Tomato_je.jpg?width=300",
-    6: "https://commons.wikimedia.org/wiki/Special:FilePath/Potato_and_cross_section.jpg?width=300",
-    9: "https://commons.wikimedia.org/wiki/Special:FilePath/Carrots.jpg?width=300",
-    10: "https://commons.wikimedia.org/wiki/Special:FilePath/Milk_glass.jpg?width=300",
-    16: "https://commons.wikimedia.org/wiki/Special:FilePath/Croissant.jpg?width=300",
-}
+# Photos are stored with the app, so they load fast and offline. Sources: app/static/credits.txt
+IMAGES = {p[0]: f"/static/img/{p[1].split()[-1].lower()}.webp" for p in PRODUCTS}
 
 
 # Helper: inserts one demo order with its items. The total is worked out from the product prices.

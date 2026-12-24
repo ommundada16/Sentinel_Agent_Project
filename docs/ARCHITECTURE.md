@@ -655,6 +655,7 @@ app/
   static/index.html     page structure
   static/style.css      styles
   static/app.js         web UI logic
+  static/img, fonts     product photos and open fonts (sources: static/credits.txt)
 alembic/                migrations
 evals/                  frozen tasks and the scoring harness
 tests/                  234 tests

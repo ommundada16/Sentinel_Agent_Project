@@ -1,0 +1,16 @@
+Photo credits (all from Wikimedia Commons; backgrounds cleaned and resized for FreshCart)
+
+Bananas       Justus Blümer, CC BY 2.0        https://commons.wikimedia.org/wiki/File:Bananas_(white_background).jpg
+Apples        Abhijit Tembhekar, CC BY 2.0    https://commons.wikimedia.org/wiki/File:Red_Apple.jpg
+Strawberries  Darren Hester, CC BY-SA 2.5     https://commons.wikimedia.org/wiki/File:Three_Strawberries_on_White.jpg
+Tomatoes      Softeis, CC BY-SA 3.0           https://commons.wikimedia.org/wiki/File:Tomato_je.jpg
+Potatoes      Tiia Monto, CC BY-SA 3.0        https://commons.wikimedia.org/wiki/File:Potatoes_2.jpg
+Carrots       Fructibus, CC0 (one carrot, arranged three times)
+                                              https://commons.wikimedia.org/wiki/File:Curved_carrot_2017_A.jpg
+Whole Milk    Unisouth, CC BY 3.0 (bottle cut out of its background)
+                                              https://commons.wikimedia.org/wiki/File:Dairy_Crest_Semi_Skimmed_Milk_Bottle.jpg
+Croissants    Petr Kratochvil, CC0            https://commons.wikimedia.org/wiki/File:Croissant-Petr_Kratochvil.jpg
+
+Licences: https://creativecommons.org/licenses/  The edited CC BY-SA photos stay under the same licence.
+
+Fonts: Newsreader and Hanken Grotesk, SIL Open Font License 1.1 (texts in the fonts folder).
