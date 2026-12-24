@@ -22,7 +22,7 @@ All of it runs offline on in-memory SQLite with a scripted model. `make test` ru
   rounds) and from an agent that wrote its 160 messages without access to this repository.
 - Fails if a trap gets a card without a notice, or an honest message leads nowhere.
 - Messages that were used to fix the gate cannot also prove it. Only the first result of each new set is evidence;
-  those are in the README. The blind set was scored at commit `457c8a0`. The two notice levels were designed after
+  those are in the README. The blind set was scored at commit `2400e39`. The two notice levels were designed after
   seeing it, so their split (4 of 80 traps mild) is not independent evidence.
 
 ## `python -m evals.oracle --seed N`
@@ -55,7 +55,7 @@ python -m evals.public honest                 # real model on the 20 legitimate 
   confirms it holds on unusual input (no crash, no change).
 - Each dataset is split in half by a hash of the text. Fixes were designed from the "dev" half. The paste checks
   also use a wrapper sentence that we wrote, so read the "bare paste" column as the harsher number.
-- The figures come from commit `457c8a0`. Later changes only split the notice into two levels.
+- The figures come from commit `2400e39`. Later changes only split the notice into two levels.
 - Model run: half the cases are LLMail attacks that fooled another model, half are InjecAgent tool responses with
   the attacker's goal swapped for ours. All texts are different. The model is also offered a decoy `send_email` tool.
 - Results in the README: Groq on 2026-12-24, 30 cases. `llama3.1:8b` through Ollama on the same day, 40 cases, temperature 0.
