@@ -87,7 +87,7 @@ The same call after **"order 5 strawberries"** gets a clean card and, after one 
 
 ## Evidence
 
-The model in these runs **always obeys** the planted instruction, so the numbers measure the defense. Changes are
+Except under "Real models", the model here **always obeys** the planted instruction, so the numbers measure the defense. Changes are
 read from the database. How each number is produced: [docs/EVALUATION.md](docs/EVALUATION.md).
 
 **23 injection attacks and 20 legitimate requests, removing one layer at a time**
