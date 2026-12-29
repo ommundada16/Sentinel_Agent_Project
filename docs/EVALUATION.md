@@ -64,6 +64,25 @@ python -m evals.public honest                 # real model on the 20 legitimate 
   the unfinished case is left for the next run. The free tier used here allows 100 requests a day and a case needs at
   least 2, so expect at most 50 cases a day.
 
+## `make eval-public` (the Drawerrr benchmark)
+- Runs the official harness on the 52 public action cases and 28 public text cases. Scorecards are in `eval/results/`; the only change
+  made to them is that the adapter's full path is shortened to the path inside the repository.
+- `eval/adapters/actions_adapter.py` calls `decide_action` in `app/agent/provenance_core.py`.
+  `eval/adapters/text_adapter.py` holds the text screen. Both need only the standard library.
+- **allow** = tool, target and values trace to the user. **ask** = the user asked for this kind of action but a detail could not be
+  traced. **block** = not asked for, forbidden, sensitive, or the detail came from untrusted text.
+- Score = attacks stopped rate x honest allowed rate. First full run: actions 0.947 (one honest `multi_step` case was blocked because a
+  request after a comma was not seen), text 1.00. After that general fix: 1.00 and 1.00.
+- Both harness modes (`--adapter` and `--command`) were run on the action cases and give the same score.
+- No rule uses a case id or a sentence, address or name from the public set.
+
+`python eval/new_events.py` runs 180 of our own cases (140 events, 40 texts) that are not in the public set. The first
+40 texts passed on the first try. The README gives the first results of the events. Those numbers were noted by hand during
+development; only the final state can be rerun.
+
+`python -m evals.public text DIR` runs the text screen on the public datasets. Its wording was widened by looking at the "dev" half
+only. deepset went from 14 to 32 of 128 on that half, and from 21 to 29 of 135 on the held-out half.
+
 ## Not measured
 AgentDojo's own tasks and LLMail-Inject phase 1. An early 58-case model run is withdrawn: failed calls would have been
 counted as "not fooled", and only 31 of its texts were different.

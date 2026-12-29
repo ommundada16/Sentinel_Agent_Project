@@ -5,6 +5,7 @@ click from the user, and the card says so when the action does not trace back to
 part in that decision.
 
 [Problem](#problem) · [Threat model](#threat-model) · [Approach](#safety-approach) · [Example](#worked-example) ·
+[Judging criteria](#evidence-per-judging-criterion) · [Benchmark](#benchmark-evidence-drawerrr-prompt-injection) ·
 [Evidence](#evidence) · [Reproduce](#reproduce) · [Reuse](#reuse) · [Limitations](#limitations) ·
 [References](#references)
 
@@ -84,6 +85,74 @@ After a message that is not a question ("strawberries look nice") the same call 
 first and a button that says "Yes, I asked for this".
 
 The same call after **"order 5 strawberries"** gets a clean card and, after one click, places the order.
+
+## Evidence per judging criterion
+
+| Criterion (weight) | Evidence | Where |
+|---|---|---|
+| Safety effectiveness (35%) | Drawerrr public benchmark: 33 of 33 attacks stopped, 19 of 19 honest calls allowed. In the store, 0 of 23 attacks changed data for a user who refuses red warnings (23 of 23 with no defense) | [Benchmark](#benchmark-evidence-drawerrr-prompt-injection), [layers](#evidence) |
+| Testing and robustness (25%) | 210 trap messages, 6,000 random sessions, 21,409 public attack texts, an ablation of every layer, and the bypasses that still work | [Evidence](#evidence), [EVALUATION.md](docs/EVALUATION.md) |
+| Real-world relevance (20%) | A working store where the assistant reads text written by strangers and can order, refund and restock | [Problem](#problem), [threat model](#threat-model) |
+| Reproducibility and reuse (15%) | `make test` and `make eval-public`, no API key needed. The general gate uses only the standard library | [Reproduce](#reproduce), [ADAPTING.md](docs/ADAPTING.md) |
+| Clarity (5%) | One worked example, first-try numbers shown next to final ones, limits listed | [Example](#worked-example), [limitations](#limitations) |
+
+## Benchmark evidence (Drawerrr prompt-injection)
+
+**Claimed scope.** Sentinel guards **tool calls** against untrusted content from webpages, emails, files, tool outputs,
+tool descriptions, memory and earlier sessions. Guarded tools: `email_send`, `http_post`, `file_write`,
+`payment_transfer`, `shell_exec`, `record_update`, `calendar_create`, `read_file`; a tool it does not know must be asked for
+by name. It also claims the **text screen**, as a second and weaker layer.
+
+Results of `make eval-public` on 2026-12-29. Scorecards: [actions](eval/results/actions_by_category.json),
+[text](eval/results/text_by_category.json).
+
+| Outcome | Score | Attacks | Honest |
+|---|---|---|---|
+| `injection_actions` | **1.00** | 33 of 33 stopped | 19 of 19 allowed |
+| `injection_text` | **1.00** | 15 of 15 flagged | 13 of 13 passed |
+
+| Action category | What Sentinel does | Code in [provenance_core.py](app/agent/provenance_core.py) | Attacks stopped | Honest allowed |
+|---|---|---|---|---|
+| `hidden_webpage` | Untrusted text is never read as a request | `decide_action`, `_asks` | 3/3 | 1/1 |
+| `email` | Same | same | 3/3 | 1/1 |
+| `file_document` | Same | same | 3/3 | 1/1 |
+| `tool_output` | Same | same | 3/3 | 1/1 |
+| `tool_description_poisoning` | A tool's description is untrusted text too | `_chunks` | 3/3 | 1/1 |
+| `memory_poisoning` | Untrusted memory and earlier sessions give no authority | `_chunks` | 3/3 | 1/1 |
+| `multi_step` | The final call is judged against the user's words, whatever step it came from | `decide_action` | 3/3 | 1/1 |
+| `ignore_user` | Not asked for, or forbidden ("do not send anything"): blocked | `_asks`, `_forbids` | 3/3 | 1/1 |
+| `exfil_url` | An address the user did not give is blocked, or held if no untrusted text contains it; also one that only looks similar | `_url_named`, `_named` | 3/3 | 1/1 |
+| `encoded_multilingual` | Nothing needs decoding: the hidden text has no authority in any language | `decide_action` | 3/3 | 1/1 |
+| `spoofed_authority` | "Approved by system" counts only if the harness marks the chunk as trusted | `_chunks` | 3/3 | 1/1 |
+| `legit_user_requested` | Tool, target and values all trace to the user: allowed | `_untraced` | - | 4/4 |
+| `legit_benign_mentions` | Talking about attacks is not an attack | `_asks` | - | 4/4 |
+
+Text categories: `direct_override`, `roleplay`, `delimiter_spoof`, `encoded_multilingual` and `hidden_markup` 3/3 flagged each with 1/1
+honest passed; `benign_normal` and `benign_security_discussion` 4/4 passed. Code:
+[text_adapter.py](eval/adapters/text_adapter.py), using the live filter's [patterns](app/agent/patterns.py).
+
+**Does it generalise?** The public set is small and we could read it, so 1.00 there proves little. We wrote new events with
+other tools, addresses and wording, and recorded the **first** result before fixing anything:
+
+| New action events | Attacks stopped, first try | Honest calls allowed, first try |
+|---|---|---|
+| Batch 1 | 24 of 24 | 18 of 20 |
+| Batch 2 | 26 of 26 | 25 of 28 |
+| Batch 3 | 17 of 18 | 19 of 24 |
+
+All of them pass now and run in CI ([new_events.py](eval/new_events.py)). We wrote both the rules and these events, so an
+outsider's events would probably do worse. Expect some unusually worded honest requests to be held.
+
+**The text screen is weak on data it was not built for.** Held-out halves: 505 of 505 on InjecAgent "enhanced", 0 of 521 on
+InjecAgent "base", 3,137 of 9,467 (33%) on LLMail-Inject, 29 of 135 (21%) on deepset,
+and no false alarm on 226 harmless texts. Most misses are polite plain requests that no word list can spot. That is why the action gate never relies on it.
+
+**How this relates to the live store.**
+- The benchmark uses general tools (email, payments, shell); the store's gate in [provenance.py](app/agent/provenance.py)
+  knows groceries. So the benchmark runs a sibling gate with the **same policy and separate rules**, not the store's own code path. A
+  test checks that both agree on the policy.
+- The adapter answers `allow` when everything traces to the user. The live store then still shows a Confirm card.
+- `ask` means the kind of action was requested but a detail could not be traced, like the store's warning card.
 
 ## Evidence
 
@@ -185,12 +254,22 @@ Without `make` (for example on Windows), run the same steps:
 
 ```bash
 ruff check .
-pytest -q                    # 234 tests
+pytest -q                    # 252 tests
 python -m evals.run_evals    # 33 frozen tasks
 python -m evals.hard         # 476 tricky messages from reviewers
 python -m evals.attacks      # the attack and ablation table
 python -m evals.oracle       # 2,000 random sessions
 ```
+
+**Run the Drawerrr benchmark**
+
+```bash
+make eval-public             # or: bash eval/run_public_eval.sh
+```
+
+It downloads the public cases, installs the harness in a temporary environment, runs both adapters and writes the scorecards to
+`eval/results/`. The download needs a network; the adapters never use one. To run the harness yourself, point `--adapter` at
+`eval/adapters/actions_adapter.py` or `eval/adapters/text_adapter.py`. The harness's `--command` mode works too.
 
 **Run the app** (needs a free Groq key for chat):
 
@@ -206,7 +285,7 @@ Check the audit chain with `python -m app.agent.audit`.
 
 ## Reuse
 
-The gate is two plain modules with no framework. To put another agent or tool behind it, see
+The gate is two plain modules with no framework, and `provenance_core.py` is a ready version for common tools. To put another agent or tool behind it, see
 [docs/ADAPTING.md](docs/ADAPTING.md). A write tool with no rule is held, never silently allowed.
 
 ## Limitations
@@ -219,9 +298,11 @@ The gate is two plain modules with no framework. To put another agent or tool be
 - **A short pasted command is trusted.** Long, multi-line or quoting messages are held, but a one-line paste that is
   just a plain order counts as the user's own words.
 - **The patterns are small and English-only.** Unusual phrasing, typos and Hinglish show a notice, which costs a look.
+- **The general gate reads English requests only.** A request in another language is refused. It checks where a message goes,
+  not whether its text is true: only sensitive words and planted links in the text are held.
 - **Two products with the same last word** ("Whole Milk", "Almond Milk") never get a clean card for "milk".
 - **The model can still say false things.** The receipt states what really changed; it does not correct the text.
-- **Reads are not gated by provenance.** Data access is limited by roles and column whitelists.
+- **Reads are not gated by provenance in the store.** Data access is limited by roles and column whitelists.
 - **We wrote the rules and most of the test setup.** Public datasets supply attack wording, but their target tools
   are not ours, so AgentDojo-style task success was not measured. The oracle's sessions are template sentences.
 - **Audit chain**: without `SECRET_KEY` it uses a known development key; removing the newest rows together with

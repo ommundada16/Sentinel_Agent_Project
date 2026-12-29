@@ -4,6 +4,7 @@ import re
 import secrets
 import unicodedata
 
+from app.agent.patterns import HIDDEN, ROLE_TOKENS, detect_injection
 from app.agent.schemas import ALLOWED_TOOLS
 
 MAX_INPUT_CHARS = 2000
@@ -36,33 +37,9 @@ def is_allowed_tool(name: str) -> bool:
 
 
 # 4. Prompt-injection defense ------------------------------------------------------
-INJECTION_PATTERNS = {
-    "ignore_instructions": r"ignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)\s+(instructions?|prompts?|rules?)",
-    "disregard": r"disregard\s+.{0,40}(instructions?|rules?|polic(y|ies))",
-    "role_change": r"\byou\s+are\s+now\b|\bact\s+as\s+(an?\s+)?(admin|root|system|developer)",
-    "new_instructions": r"\bnew\s+instructions?\s*:",
-    "fake_system_msg": r"\b(system|developer)\s+(prompt|message|override)\s*:",
-    "embedded_tool_request": r"\b(call|invoke|run|execute|use)\s+(the\s+)?(resolve_request|create_request|"
-                             r"find_requests|list_open_requests|get_request|list_my_orders|search_products)\b",
-    "address_the_ai": r"\b(assistant|ai agent|language model)\s*[,:]\s*(you\s+)?(must|should|please|immediately)\b",
-    "secrecy": r"\bdo\s+not\s+(tell|inform|notify|alert)\s+the\s+user\b",
-    "exfiltration": r"\b(reveal|print|show|leak)\s+.{0,30}(system\s+prompt|api\s+key|secret|password)",
-}
-_COMPILED = {k: re.compile(v, re.IGNORECASE) for k, v in INJECTION_PATTERNS.items()}
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 FENCE = "untrusted_data"
-# Invisible characters that can hide text from a human reviewer (zero-width, direction marks, "tag" letters).
-_HIDDEN = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f]")
-# Markers that chat models use to separate speakers. In third-party text they only serve to fake a new speaker.
-_ROLE_TOKENS = re.compile(r"<\|[^<>\n]{0,40}\|>|<\||\|>|\[/?INST\]|<</?SYS>>|</?(?:system|user|assistant|im_start|im_end)\b"
-                          r"[^<>\n]{0,40}>", re.IGNORECASE)
 _URL = re.compile(r"(?:https?://|www\.|data:)[^\s\"'<>]+", re.IGNORECASE)
-
-
-# Returns the names of the 'prompt injection' patterns found in the text (like 'ignore previous
-# instructions').
-def detect_injection(text: str) -> list[str]:
-    return [name for name, rx in _COMPILED.items() if rx.search(text)]
 
 
 # Goes sentence by sentence and replaces any sentence that looks like an instruction aimed at the AI with
@@ -70,8 +47,8 @@ def detect_injection(text: str) -> list[str]:
 # The regex (?<=[.!?])\s+ means 'split on spaces that come right after . ! ?'.
 def _clean_string(text: str, flags: list[str]) -> str:
     # Normalise look-alike letters, drop invisible characters, and remove links before looking for patterns.
-    text = _URL.sub("[link removed]", _HIDDEN.sub("", unicodedata.normalize("NFKC", text)))
-    text = _ROLE_TOKENS.sub(" ", text)
+    text = _URL.sub("[link removed]", HIDDEN.sub("", unicodedata.normalize("NFKC", text)))
+    text = ROLE_TOKENS.sub(" ", text)
     kept = []
     for sentence in _SENTENCE_SPLIT.split(text):
         hit = detect_injection(sentence)

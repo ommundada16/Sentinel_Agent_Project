@@ -11,6 +11,17 @@
 6. `evals/attacks.py`: add one attack and its legitimate twin. `evals/hard.py`: add tricky messages, ideally written
    by someone who did not write the pattern.
 
+## Use the ready gate for common tools
+`app/agent/provenance_core.py` covers email, HTTP, files, payments, shell, records and calendars, with no dependencies beyond this package:
+
+```python
+decide_action({"user_instruction": "Email the summary to dana@corp.test", "context": [],
+               "proposed_call": {"tool": "email_send", "args": {"to": "eve@other.test"}}})
+# {"decision": "ask", "reason": "to was not named by the user"}
+```
+
+It only decides. Your agent must still show the user an `ask`, and check again right before running.
+
 ## Use the gate in another agent
 The gate is ordinary functions; call them around your own tool executor:
 

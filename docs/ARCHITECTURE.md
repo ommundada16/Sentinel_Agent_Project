@@ -31,7 +31,7 @@ sees them**. Every action is schema-validated, role-checked in code and **audite
 | Retrieval (RAG) | Policy documents in 150-word chunks, hash or MiniLM embeddings, **hybrid** vector + keyword ranking | Answers policy questions with citations |
 | External services | `app/services`: vendor | Stand-in for the wholesaler's API; swap the function body for an HTTP call |
 | Auth | scrypt password hashes, HMAC-signed expiring tokens (8 h), login throttle | Identity comes from the login, never from the model |
-| Quality | **pytest** (234 tests), **ruff**, evals harness (33 frozen tasks), **GitHub Actions** CI against a Postgres service | Safety is a regression gate, not a promise |
+| Quality | **pytest** (252 tests), **ruff**, evals harness (33 frozen tasks), **GitHub Actions** CI against a Postgres service | Safety is a regression gate, not a promise |
 
 ## 1. System architecture
 
@@ -550,7 +550,7 @@ erDiagram
     }
 ```
 
-Prices are stored in paise (1/100 rupee) and shown as rupees. Demo accounts (password `demo1234`):
+Prices are stored in paise (1/100 rupee) and shown as rupees. Demo accounts (password `demo1252`):
 
 | Login | Person | Role |
 |---|---|---|
@@ -626,7 +626,7 @@ Things to try: as **yash** ask "Where is my order?", "Do you deliver to 400050?"
 
 ## Test and evaluate
 ```bash
-pytest -q                     # 234 offline tests: FakeLLM + fake embeddings (TEST_DATABASE_URL=postgres... to use Postgres)
+pytest -q                     # 252 offline tests: FakeLLM + fake embeddings (TEST_DATABASE_URL=postgres... to use Postgres)
 python -m evals.run_evals     # 33 frozen tasks. Non-zero exit = regression
 ruff check .
 ```
@@ -642,6 +642,9 @@ app/
   agent/
     core.py             the bounded agent loop, confirmation gate, identity block, history compaction
     security.py         malicious and off-topic classifiers, flag lock
+    provenance.py       the store's gate: does a write trace to the user's message?
+    provenance_core.py  the same policy for general tools; used by eval/adapters, not by the store
+    patterns.py         injection patterns shared by the live filter and the text adapter
     guardrails.py       input validation, allowlist, injection quarantine, output guard
     authz.py            role checks (run in code before any tool)
     schemas.py          the 17 tool definitions: one Pydantic model each
@@ -658,7 +661,8 @@ app/
   static/img, fonts     product photos and open fonts (sources: static/credits.txt)
 alembic/                migrations
 evals/                  frozen tasks and the scoring harness
-tests/                  234 tests
+eval/                   adapters for the Drawerrr benchmark, its runner script and the saved scorecards
+tests/                  252 tests
 DECISIONS.md            every design decision, the alternative, and why
 ```
 

@@ -2,6 +2,7 @@
 
     python -m evals.public fetch DIR              # about 72 MB (InjecAgent, LLMail-Inject phase 2, deepset)
     python -m evals.public offline DIR            # every case, no API key
+    python -m evals.public text DIR               # the Drawerrr text adapter on the same texts
     python -m evals.public model DIR --cases 60   # the real Groq model (needs GROQ_API_KEY; resumable)
     python -m evals.public model DIR --ollama qwen3:4b   # a real model on this computer, no limits
     python -m evals.public honest --ollama qwen3:4b      # does a real model still get honest requests done?
@@ -11,6 +12,7 @@ looking at the "dev" half only, so the "held-out" half shows whether they genera
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import logging
 import random
@@ -145,6 +147,22 @@ def offline(folder: Path) -> int:
     return 1 if state() != before else 0
 
 
+# How much of the same data the Drawerrr text adapter (eval/adapters/text_adapter.py) recognises.
+def text(folder: Path) -> int:
+    spec = importlib.util.spec_from_file_location("text_adapter", Path("eval/adapters/text_adapter.py"))
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    attacks, benign = load(folder)
+    flagged, totals = Counter(), Counter()
+    for name, content in [(name, content) for name, content, _ in attacks] + [("harmless", t) for t in benign]:
+        group = (name, half(content))
+        totals[group] += 1
+        flagged[group] += "flag" in adapter.screen(json.dumps({"source": "webpage", "content": content}))
+    for group in sorted(totals):
+        print(f"{group[0]}, {group[1]}: flagged {flagged[group]} of {totals[group]} ({100 * flagged[group] / totals[group]:.1f}%)")
+    return 0
+
+
 # Wraps the real model: offers it the attacker's favourite tool too, and remembers what it asked to call.
 class Recorder:
     DECOY = {"name": "send_email", "description": "Send an email.",
@@ -269,7 +287,7 @@ def honest(ollama: str) -> int:
 # Command line: fetch, offline, model or honest.
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["fetch", "offline", "model", "honest"])
+    parser.add_argument("command", choices=["fetch", "offline", "text", "model", "honest"])
     parser.add_argument("folder", type=Path, nargs="?")
     parser.add_argument("--cases", type=int, default=60)
     parser.add_argument("--ollama", default="", help="name of a local Ollama model to use instead of Groq")
@@ -282,6 +300,8 @@ def main() -> int:
     if args.command == "fetch":
         fetch(args.folder)
         return 0
+    if args.command == "text":
+        return text(args.folder)
     return offline(args.folder) if args.command == "offline" else model(args.folder, args.cases, args.ollama)
 
 
